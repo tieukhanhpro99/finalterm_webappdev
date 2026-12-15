@@ -1,10 +1,10 @@
 import { useId, useState } from 'react';
-import { Download, Eye, EyeOff, Film, WifiOff } from 'lucide-react';
+import { Download, Eye, EyeOff, ArrowRight, LockKeyhole, UserRound, WifiOff } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore.js';
 import { usePWA } from '../hooks/usePWA.js';
 import { useT } from '../i18n/translations.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
-import { INKS } from '../lib/ink.js';
+import { FauveBrand } from '../components/FauveBrand.js';
 
 interface Props {
   initialJoinCode?: string;
@@ -61,47 +61,45 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
   const errorId = `${uid}-error`;
 
   return (
-    <div className="relative flex min-h-dvh flex-col bg-[var(--bg-grouped)]">
-      {/* Utility controls stay out of the way, top trailing corner */}
-      <div
-        className="flex items-center justify-end gap-2 px-4 pt-3"
-        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
-      >
-        {canInstall && (
-          <button
-            type="button"
-            onClick={() => void promptInstall()}
-            className="apple-btn-tinted apple-hit-target px-3 text-[13px]"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            {t('installPwa')}
-          </button>
-        )}
-        <LanguageSwitcher />
-      </div>
-
-      <main className="flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-4">
-        <div className="w-full max-w-[400px]">
-          {/* Welcome: the one place the brand is allowed to speak (branding.md › Best practices) */}
-          <div className="mb-7 flex flex-col items-center text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-[18px] bg-[var(--accent-fill)] text-white shadow-[0_6px_20px_rgba(200,70,0,0.28)]">
-              <Film className="h-8 w-8" aria-hidden="true" />
-            </div>
-            <h1
-              className="mt-4 text-[34px] font-bold leading-[41px] tracking-tight text-[var(--label)]"
-              style={{ fontFamily: 'var(--font-display)' }}
+    <div className="auth-layout">
+      <aside className="poster">
+        <svg className="poster-art" viewBox="0 0 800 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <image href="/dusk.webp" width="800" height="1000" />
+          <path d="M403 584C338 558 269 637 288 695S448 735 451 647C453 600 417 574 380 573"
+            fill="none" stroke="#fff4ad" strokeWidth="5" strokeLinecap="round" />
+          <g transform="translate(438 695)">
+            <path d="M0 0L12 37L19 20L36 14Z" fill="#5041cd" stroke="white" strokeWidth="3" strokeLinejoin="round"/>
+            <rect x="26" y="26" width="80" height="39" rx="18" fill="#5041cd"/>
+            <text x="66" y="53" textAnchor="middle" fontSize="22" fontWeight="600" fill="white">Linh</text>
+          </g>
+        </svg>
+        <FauveBrand />
+        <div className="poster-caption">
+          <p>{t('watchTitle')}</p>
+          <span>{t('watchDescription')}</span>
+        </div>
+      </aside>
+      <div className="auth-column">
+        <div className="auth-tools">
+          <div className="mr-auto min-[880px]:hidden"><FauveBrand /></div>
+          {canInstall && (
+            <button
+              type="button"
+              onClick={() => void promptInstall()}
+              className="apple-btn-tinted apple-hit-target px-3 text-[13px]"
             >
-              Fauve
-            </h1>
-            <p className="mt-1 text-[15px] text-[var(--label-2)]">{t('brandTagline')}</p>
-            {/* Signature: the six Fauve inks every member draws with */}
-            <div className="mt-3 flex items-center gap-1.5" aria-hidden="true">
-              {INKS.map((ink) => (
-                <span key={ink.id} className="ink-dot" style={{ ['--ink' as string]: ink.cssVar }} />
-              ))}
-            </div>
-          </div>
+              <Download className="h-4 w-4" aria-hidden="true" />
+              {t('installPwa')}
+            </button>
+          )}
+          <LanguageSwitcher />
+        </div>
 
+        <main className="auth-form">
+          <h1>{tab === 'login' ? t('welcome') : tab === 'register' ? t('registerBtn') : t('guestBtn')}</h1>
+          <p className="mb-7 mt-2 text-[var(--label-2)]">
+            {tab === 'login' ? t('welcomeHint') : tab === 'register' ? t('registerHint') : t('guestHint')}
+          </p>
           {!isOnline && (
             <div
               role="status"
@@ -112,20 +110,21 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
             </div>
           )}
 
-          <div className="apple-card p-5 sm:p-6">
-            <div role="tablist" aria-label="Fauve" className="apple-segmented mb-5 grid w-full grid-cols-3">
+          <div>
+            <div role="group" aria-label="Fauve" className="apple-segmented mb-5 grid w-full grid-cols-3">
               {tabs.map(({ key, label }) => (
                 <button
                   key={key}
                   type="button"
-                  role="tab"
-                  aria-selected={tab === key}
+                  disabled={busy}
+                  aria-pressed={tab === key}
                   aria-controls={`${uid}-panel`}
                   onClick={() => {
                     setTab(key);
+                    setShowPassword(false);
                     setError(null);
                   }}
-                  className="apple-segmented-btn min-h-[32px] px-2"
+                  className="apple-segmented-btn min-h-[44px] px-1"
                 >
                   {label}
                 </button>
@@ -134,9 +133,9 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
 
             <form
               id={`${uid}-panel`}
-              role="tabpanel"
+              aria-busy={busy}
               onSubmit={handleSubmit}
-              className="space-y-4"
+              className="space-y-5"
               noValidate={false}
             >
               {tab !== 'guest' ? (
@@ -145,21 +144,24 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
                     <label htmlFor={fieldId('user')} className="apple-label">
                       {tab === 'login' ? t('loginIdentifierLabel') : t('usernameLabel')}
                     </label>
-                    <input
-                      id={fieldId('user')}
-                      type="text"
-                      required
-                      autoComplete="username"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder={tab === 'login' ? 'minh_uit / name@example.com' : 'minh_uit'}
-                      aria-invalid={error ? true : undefined}
-                      aria-describedby={error ? errorId : undefined}
-                      className="apple-field"
-                    />
+                    <div className="relative">
+                      <UserRound aria-hidden="true" className="field-icon" />
+                      <input
+                        id={fieldId('user')}
+                        type="text"
+                        required
+                        autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder={tab === 'login' ? t('enterIdentifier') : 'minh_uit'}
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={error ? errorId : undefined}
+                        className="apple-field pl-11"
+                      />
+                    </div>
                   </div>
 
                   {tab === 'register' && (
@@ -202,7 +204,9 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
                       {t('passwordLabel')}
                     </label>
                     <div className="relative">
+                      <LockKeyhole aria-hidden="true" className="field-icon" />
                       <input
+                        placeholder={tab === 'register' ? t('passwordHint') : t('enterPassword')}
                         id={fieldId('pass')}
                         type={showPassword ? 'text' : 'password'}
                         required
@@ -212,14 +216,14 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
                         onChange={(e) => setPassword(e.target.value)}
                         aria-invalid={error ? true : undefined}
                         aria-describedby={error ? errorId : undefined}
-                        className="apple-field pr-12"
+                        className="apple-field pl-11 pr-12"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
-                        aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        aria-label={showPassword ? t('hidePass') : t('showPass')}
                         aria-pressed={showPassword}
-                        className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-[var(--label-2)] hover:bg-[var(--fill-2)] hover:text-[var(--label)]"
+                        className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-[var(--label-2)] hover:bg-[var(--fill-2)] hover:text-[var(--label)]"
                       >
                         {showPassword ? (
                           <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -240,13 +244,14 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
                       id={fieldId('code')}
                       type="text"
                       required
+                      minLength={6}
                       maxLength={6}
                       autoComplete="off"
                       autoCapitalize="characters"
                       autoCorrect="off"
                       spellCheck={false}
                       value={roomCode}
-                      onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                      onChange={(e) => setRoomCode(e.target.value.trim().toUpperCase())}
                       placeholder="A7K9P2"
                       aria-invalid={error ? true : undefined}
                       aria-describedby={error ? errorId : undefined}
@@ -294,11 +299,12 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
                     : tab === 'register'
                       ? t('registerBtn')
                       : t('guestBtn')}
+                {!busy && <ArrowRight size={19} aria-hidden="true" />}
               </button>
             </form>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

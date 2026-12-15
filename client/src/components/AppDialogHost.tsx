@@ -1,3 +1,4 @@
+import { Sheet } from './Sheet.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useDialogStore } from '../stores/dialogStore.js';
 import { useT } from '../i18n/translations.js';
@@ -16,23 +17,18 @@ export function AppDialogHost() {
   const [value, setValue] = useState('');
   const confirmRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!current) return;
-    restoreFocusRef.current = document.activeElement as HTMLElement | null;
     if (current.kind === 'prompt') {
       setValue(current.options.defaultValue ?? '');
       requestAnimationFrame(() => {
         inputRef.current?.focus();
         inputRef.current?.select();
       });
-    } else {
+    } else if (!current.options.destructive) {
       requestAnimationFrame(() => confirmRef.current?.focus());
     }
-    return () => {
-      restoreFocusRef.current?.focus?.();
-    };
   }, [current]);
 
   if (!current) return null;
@@ -48,22 +44,14 @@ export function AppDialogHost() {
   const confirmDisabled = current.kind === 'prompt' && !value.trim();
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          close(false);
-        }
-      }}
+    <Sheet
+      alert
+      titleId={titleId}
+      descriptionId={opts.message ? msgId : undefined}
+      className="apple-alert"
+      onDismiss={() => close(false)}
     >
-      <div className="apple-scrim" onClick={() => close(false)} aria-hidden="true" />
       <form
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={opts.message ? msgId : undefined}
-        className="apple-glass apple-alert relative"
         onSubmit={(e) => {
           e.preventDefault();
           if (!confirmDisabled) close(true);
@@ -87,6 +75,7 @@ export function AppDialogHost() {
             )}
             <input
               id={`${titleId}-input`}
+              aria-label={current.options.inputLabel ?? opts.title}
               ref={inputRef}
               type="text"
               value={value}
@@ -112,6 +101,6 @@ export function AppDialogHost() {
           </button>
         </div>
       </form>
-    </div>
+    </Sheet>
   );
 }

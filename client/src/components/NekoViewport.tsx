@@ -1,3 +1,4 @@
+import { useT } from '../i18n/translations.js';
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -155,6 +156,7 @@ export function NekoViewport({
   });
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [reconnectNonce, setReconnectNonce] = useState(0);
+  const { lang, t } = useT();
   const [demoSlide, setDemoSlide] = useState(1);
 
   useEffect(() => {
@@ -290,9 +292,7 @@ export function NekoViewport({
 
         if (info.mode === 'demo' || !info.wsPath) {
           setConnState('demo');
-          setStatusMessage(
-            'Chế độ mô phỏng cục bộ (NEKO_MODE=demo). Khi chạy trên Oracle ARM64 với NEKO_MODE=single, trình duyệt Neko WebRTC thật sẽ stream trực tiếp vào khung này.'
-          );
+          setStatusMessage('');
           return;
         }
 
@@ -1063,30 +1063,22 @@ export function NekoViewport({
             </button>
           </div>
         ) : (
-          <div className="flex h-full w-full max-w-[1280px] flex-col justify-between bg-black p-6 text-[var(--media-label)]">
-            <div className="flex items-center justify-between border-b border-[var(--glass-clear-border)] pb-3">
-              <div className="flex items-center gap-2">
-                <span className="status-dot bg-[var(--media-green)]" aria-hidden="true" />
-                <span className="font-mono text-xs text-[var(--media-label-2)]">{nekoStatus.currentUrl}</span>
-              </div>
-              <span className="rounded-full border border-[var(--glass-clear-border)] bg-[var(--media-fill)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--media-amber)]">
-                Sandbox Browser Demo
-              </span>
-            </div>
-
+          <div className="browser-demo flex h-full w-full flex-col justify-between p-6 text-[var(--media-label)]">
             <div className="my-auto flex flex-col items-center text-center">
-              <div className="apple-glass-clear mb-3 rounded-[22px] px-5 py-4">
-                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--media-amber)]">
-                  Slide / Trình duyệt cộng tác — Trang {demoSlide}/3
+              <div className="demo-caption">
+                <p className="text-sm font-semibold text-[var(--media-amber)]">
+                  Demo · {t('sharedBrowserLabel')} · {demoSlide}/3
                 </p>
-                <h3 className="mt-1 text-lg font-bold text-[var(--media-label)] sm:text-2xl">
-                  {demoSlide === 1 && 'Kiến trúc 3 nguồn: Browser · Ảnh · MP4'}
-                  {demoSlide === 2 && 'Hồ sơ trình duyệt bền vững theo tài khoản'}
-                  {demoSlide === 3 && 'Chế độ Điều khiển ↔ Chú thích (Laser & Bút)'}
+                <h3 className="mt-2 font-bold">
+                  {demoSlide === 1 && (lang === 'vi' ? 'Xem web, ảnh và video cùng nhau' : 'Watch and browse together')}
+                  {demoSlide === 2 && (lang === 'vi' ? 'Tiếp tục từ phiên duyệt web trước' : 'Resume your previous session')}
+                  {demoSlide === 3 && (lang === 'vi' ? 'Dùng laser và bút để góp ý' : 'Point and draw on the page')}
                 </h3>
-                <p className="mt-2 max-w-xl text-xs text-[var(--media-label-2)] sm:text-sm">{statusMessage}</p>
+                <p className="mt-2 text-[var(--media-label-2)]">
+                  {lang === 'vi' ? 'Đây là bản mô phỏng. Trang web trực tiếp chỉ hiển thị khi kết nối với Neko.' :
+                    'This is a demo. Live sites are available when connected to Neko.'}
+                </p>
               </div>
-
               {canControl && interactive && (
                 <div className="mt-2 flex items-center gap-2">
                   {[1, 2, 3].map((idx) => (
@@ -1097,17 +1089,13 @@ export function NekoViewport({
                       onClick={() => setDemoSlide(idx)}
                       className="hud-btn hud-btn-label text-xs"
                     >
-                      Slide {idx}
+                      {t('docPageLabel')} {idx}
                     </button>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-[var(--media-label-2)]">
-              <span>Hồ sơ đĩa: {nekoStatus.profileDiskKey ?? 'chưa gắn'}</span>
-              <span>Chuẩn WebRTC 1280×720</span>
-            </div>
           </div>
         )}
       </div>

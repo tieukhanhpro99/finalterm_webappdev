@@ -1,25 +1,21 @@
+import { RoomFileInput } from './RoomFileInput.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
-  ArrowUpRight,
-  BookmarkPlus,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Eraser,
   Eye,
   EyeOff,
   FileText,
   Globe,
-  Highlighter,
   Image as ImageIcon,
   Keyboard,
   Loader2,
   Lock,
   Maximize2,
-  MessageSquare,
   Minimize2,
   MonitorUp,
   MousePointer2,
@@ -32,10 +28,8 @@ import {
   Share2,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Square,
-  Undo2,
-  Video,
+  Upload,
   Volume2,
   VolumeX,
   X,
@@ -60,7 +54,8 @@ import { AnnotationCanvas } from './AnnotationCanvas.js';
 import { NekoViewport, type NekoViewportHandle } from './NekoViewport.js';
 import { useMp4Sync } from '../hooks/useMp4Sync.js';
 import { useT } from '../i18n/translations.js';
-import { DRAW_PALETTE } from '../lib/ink.js';
+import { DrawingTools } from './DrawingTools.js';
+import { Sheet } from './Sheet.js';
 import type { DrawTool, StageMode } from '../stores/roomStore.js';
 
 interface Props {
@@ -129,6 +124,7 @@ interface Props {
   onJumpAnnotation: (annotationId: string) => void;
   onNavigateNeko: (url: string) => Promise<string>;
   onStopNeko: () => Promise<void>;
+  onOpenFiles: () => void;
   onSwitchSourceBrowser: () => void;
   onDriftUpdate?: (driftMs: number) => void;
   onNekoStatsUpdate?: (stats: WebRtcStatsSnapshot) => void;
@@ -203,6 +199,7 @@ export function StageView({
   onJumpAnnotation,
   onNavigateNeko,
   onStopNeko,
+  onOpenFiles,
   onSwitchSourceBrowser,
   onDriftUpdate,
   onNekoStatsUpdate,
@@ -804,112 +801,20 @@ export function StageView({
 
   const renderDrawingTools = (compact: boolean) =>
     canDraw ? (
-      <div className="flex flex-wrap items-center gap-1.5">
-        {(
-          [
-            ['laser', Sparkles, t('laserTool')],
-            ['pen', Pencil, t('penTool')],
-            ['highlighter', Highlighter, t('highlighterTool')],
-            ['arrow', ArrowUpRight, t('arrowTool')],
-            ['rect', Square, t('rectTool')],
-          ] as const
-        ).map(([toolKey, Icon, label]) => {
-          const active = drawTool === toolKey;
-          return (
-            <button
-              key={toolKey}
-              type="button"
-              onClick={() => onSetDrawTool(toolKey)}
-              aria-pressed={active}
-              className={
-                compact
-                  ? 'hud-btn hud-btn-label text-xs'
-                  : `flex min-h-[32px] items-center gap-1 rounded-[10px] px-2.5 py-1 text-xs font-semibold transition ${
-                      active
-                        ? 'bg-[var(--accent-tint)] text-[var(--accent-text)]'
-                        : 'bg-[var(--fill-2)] text-[var(--label)] hover:bg-[var(--fill)]'
-                    }`
-              }
-            >
-              <Icon className={compact ? 'h-4 w-4' : 'h-3.5 w-3.5'} /> {label}
-            </button>
-          );
-        })}
-
-        <div className="flex items-center gap-0.5">
-          {DRAW_PALETTE.map((c) => {
-            const selected = drawColor === c;
-            return (
-              <button
-                key={c}
-                type="button"
-                onClick={() => onSetDrawColor(c)}
-                aria-label={`Màu ${c}`}
-                aria-pressed={selected}
-                className="flex h-7 w-7 items-center justify-center rounded-full"
-              >
-                <span
-                  aria-hidden="true"
-                  className={`block h-4 w-4 rounded-full border transition ${
-                    compact ? 'border-[var(--media-fill-hover)]' : 'border-[var(--separator)]'
-                  } ${
-                    selected
-                      ? compact
-                        ? 'ring-2 ring-white ring-offset-1 ring-offset-black'
-                        : 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-cell)]'
-                      : ''
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
-              </button>
-            );
-          })}
-        </div>
-
-        {!compact && (
-          <select
-            value={drawWidth}
-            onChange={(e) => onSetDrawWidth(Number(e.target.value))}
-            aria-label="Độ dày nét"
-            className="rounded-[10px] border border-[var(--separator)] bg-[var(--fill-2)] px-2 py-1 text-[12px] font-medium text-[var(--label)]"
-          >
-            <option value={2}>Mảnh</option>
-            <option value={4}>Vừa</option>
-            <option value={8}>Dày</option>
-          </select>
-        )}
-
-        <button
-          type="button"
-          onClick={handleStageUndoStroke}
-          aria-label="Hoàn tác nét gần nhất"
-          title="Hoàn tác nét gần nhất"
-          className={compact ? 'hud-btn' : 'apple-icon-btn h-8 w-8'}
-        >
-          <Undo2 className={compact ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
-        </button>
-        <button
-          type="button"
-          onClick={handleStageClearLive}
-          aria-label="Xóa nét vẽ trên màn hình"
-          title="Xóa nét vẽ trên màn hình"
-          className={compact ? 'hud-btn' : 'apple-icon-btn h-8 w-8'}
-        >
-          <Eraser className={compact ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
-        </button>
-
-        {(activeKind === 'image' || activeKind === 'mp4' || activeKind === 'document') && !localPreview && (
-          <button
-            type="button"
-            disabled={effectiveStrokes.length === 0}
-            onClick={() => setSaveOpen(true)}
-            className={compact ? 'hud-btn hud-btn-label hud-btn-prominent text-xs' : 'apple-btn-prominent min-h-[32px] px-3 py-1 text-xs'}
-          >
-            <BookmarkPlus className={compact ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
-            <span>{t('saveNoteBtn')}</span>
-          </button>
-        )}
-      </div>
+      <DrawingTools
+        compact={compact}
+        tool={drawTool}
+        color={drawColor}
+        width={drawWidth}
+        onTool={onSetDrawTool}
+        onColor={onSetDrawColor}
+        onWidth={onSetDrawWidth}
+        hasStrokes={effectiveStrokes.length > 0}
+        onUndo={handleStageUndoStroke}
+        onClear={handleStageClearLive}
+        onSave={!localPreview && ['image', 'mp4', 'document'].includes(activeKind)
+          ? () => { setNoteError(null); setSaveOpen(true); } : undefined}
+      />
     ) : (
       <span
         className={`text-xs font-medium ${
@@ -928,88 +833,87 @@ export function StageView({
           ? 'fixed inset-0 z-50 flex h-dvh w-dvw flex-col bg-black'
           : inAnyFullscreen
             ? 'relative flex h-full w-full flex-col bg-black'
-            : 'apple-card relative flex h-full w-full flex-col overflow-hidden'
+            : 'stage-shell apple-card relative flex h-full w-full flex-col overflow-hidden'
       }
     >
       {/* NORMAL MODE Top Bar */}
       {!inAnyFullscreen && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--separator)] bg-[var(--bg-cell)] px-3 py-2">
-            {/* Apple Segmented Control: Control vs Annotate */}
-            <div className="apple-segmented">
-              <button
-                type="button"
-                aria-pressed={stageMode === 'control'}
-                onClick={() => onSetStageMode('control')}
-                className="apple-segmented-btn"
-              >
-                <MousePointer2 className="h-3.5 w-3.5" />
-                <span>{t('controlMode')}</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={stageMode === 'annotate'}
-                onClick={() => onSetStageMode('annotate')}
-                className="apple-segmented-btn"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                <span>{t('annotateMode')}</span>
-              </button>
-            </div>
-
-            {stageMode === 'annotate' && renderDrawingTools(false)}
-
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--label-2)]">
-              {(activeKind === 'mp4' || activeKind === 'document') && !localPreview && canDraw && !localDetached && (
+          {activeKind !== 'none' && (
+            <div className="stage-modes flex flex-wrap items-center justify-between gap-2 border-b border-[var(--separator)] bg-[var(--bg-cell)] px-3 py-2">
+              {/* Apple Segmented Control: Control vs Annotate */}
+              <div className="apple-segmented">
                 <button
                   type="button"
-                  onClick={() => enterLocalDetach({ switchToAnnotate: true })}
-                  title={t('detachHint')}
-                  className="apple-btn-tinted min-h-[32px] bg-[var(--amber-tint)] px-3 py-1 text-[12px] text-[var(--amber-text)]"
+                  aria-pressed={stageMode === 'control'}
+                  onClick={() => onSetStageMode('control')}
+                  className="apple-segmented-btn"
                 >
-                  <Pause className="h-3 w-3" />
-                  <span>{t('detachBtn')}</span>
+                  <MousePointer2 className="h-3.5 w-3.5" />
+                  <span>{t('controlMode')}</span>
                 </button>
-              )}
-              {(activeKind === 'image' || activeKind === 'mp4' || activeKind === 'document') && !localPreview && (
                 <button
                   type="button"
-                  onClick={() => setShowSavedPins((v) => !v)}
-                  title={t('toggleSavedPins')}
-                  aria-pressed={showSavedPins}
-                  className={`apple-btn-tinted min-h-[32px] px-3 py-1 text-[12px] ${
-                    showSavedPins
-                      ? 'bg-[var(--green-tint)] text-[var(--green-text)]'
-                      : 'text-[var(--label-2)]'
-                  }`}
+                  aria-pressed={stageMode === 'annotate'}
+                  onClick={() => onSetStageMode('annotate')}
+                  className="apple-segmented-btn"
                 >
-                  {showSavedPins ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                  <span>
-                    {t('notesTab')} ({visibleSavedAnnotations.length})
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span>{t('annotateMode')}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--label-2)]">
+                {(activeKind === 'mp4' || activeKind === 'document') && !localPreview && canDraw && !localDetached && (
+                  <button
+                    type="button"
+                    onClick={() => enterLocalDetach({ switchToAnnotate: true })}
+                    title={t('detachHint')}
+                    className="apple-btn-tinted min-h-[32px] bg-[var(--amber-tint)] px-3 py-1 text-[12px] text-[var(--amber-text)]"
+                  >
+                    <Pause className="h-3 w-3" />
+                    <span>{t('detachBtn')}</span>
+                  </button>
+                )}
+                {(activeKind === 'image' || activeKind === 'mp4' || activeKind === 'document') && !localPreview && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSavedPins((v) => !v)}
+                    title={t('toggleSavedPins')}
+                    aria-label={t('toggleSavedPins')}
+                    aria-pressed={showSavedPins}
+                    className={`apple-btn-tinted min-h-[32px] px-3 py-1 text-[12px] ${
+                      showSavedPins
+                        ? 'bg-[var(--green-tint)] text-[var(--green-text)]'
+                        : 'text-[var(--label-2)]'
+                    }`}
+                  >
+                    {showSavedPins ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                    <span className="pin-count">
+                      {t('notesTab')} ({visibleSavedAnnotations.length})
+                    </span>
+                  </button>
+                )}
+                {localPreview && (
+                  <span className="rounded-full bg-[var(--amber-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--amber-text)]">
+                    Xem trước cục bộ (chỉ Host)
                   </span>
-                </button>
-              )}
-              {localPreview && (
-                <span className="rounded-full bg-[var(--amber-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--amber-text)]">
-                  Xem trước cục bộ (chỉ Host)
-                </span>
-              )}
-              {activeKind === 'mp4' && !localPreview && (
-                <span className="hidden font-mono text-[11px] text-[var(--label-2)] sm:inline">
-                  {t('syncDriftLabel')}: {driftMs > 0 ? `+${driftMs}` : driftMs}ms
-                </span>
-              )}
+                )}
+                {activeKind === 'mp4' && !localPreview && (
+                  <span className="hidden font-mono text-[11px] text-[var(--label-2)] sm:inline">
+                    {t('syncDriftLabel')}: {driftMs > 0 ? `+${driftMs}` : driftMs}ms
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
+          )}
+          {activeKind !== 'none' && stageMode === 'annotate' && <div className="tool-shelf">{renderDrawingTools(false)}</div>}
 
           {/* Inline Browser URL Bar */}
           {activeKind === 'browser' && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--separator)] bg-[var(--bg-2)] px-3 py-2 text-xs">
-              <div className="flex items-center gap-1.5 text-[var(--green-text)]">
+            <div className="browser-tools flex flex-wrap items-center gap-2 border-b border-[var(--separator)] bg-[var(--bg-2)] px-3 py-2 text-xs">
+              <div className="browser-profile flex items-center gap-1.5 text-[var(--green-text)]" title={t('sharedBrowserLabel')}>
                 <ShieldCheck className="h-3.5 w-3.5" />
-                <span className="hidden font-mono text-[11px] font-semibold sm:inline">
-                  {nekoStatus.profileDiskKey ?? 'profile'}
-                </span>
               </div>
 
               <form onSubmit={handleSubmitInlineUrl} className="flex flex-1 items-center gap-1.5">
@@ -1017,6 +921,7 @@ export function StageView({
                   <Globe className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--label-2)]" />
                   <input
                     type="text"
+                    aria-label={t('urlPlaceholder')}
                     value={inlineUrl}
                     disabled={!canControl}
                     onChange={(e) => setInlineUrl(e.target.value)}
@@ -1040,7 +945,7 @@ export function StageView({
 
               {canControl && (
                 <>
-                  <div className="flex items-center gap-1">
+                  <div className="browser-actions flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => nekoRef.current?.triggerBrowserAction('back')}
@@ -1134,34 +1039,35 @@ export function StageView({
         className="relative flex flex-1 items-center justify-center overflow-hidden bg-black"
       >
         {activeKind === 'none' && (
-          <div className="flex max-w-md flex-col items-center px-6 text-center">
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-[18px] bg-[var(--accent-fill)] text-white shadow-sm">
-              <Video className="h-7 w-7" />
-            </div>
-            <h3 className="text-[18px] font-bold text-[var(--media-label)]">{t('stageReadyTitle')}</h3>
-            <p className="mt-1.5 text-[13px] text-[var(--media-label-2)]">
-              {canControl
-                ? 'Chọn mở Trình duyệt dùng chung (Neko), Chia sẻ màn hình hoặc tải tệp từ ngăn bên.'
-                : 'Đang chờ chủ phòng chọn trình duyệt, tài liệu, ảnh hoặc video để chiếu.'}
-            </p>
-            {canControl && (
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={onSwitchSourceBrowser}
-                  className="apple-btn-prominent px-4 py-2 text-[13px]"
-                >
-                  <Globe className="h-4 w-4" /> {t('openSharedBrowser')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onStartScreenShare('motion')}
-                  className="hud-btn hud-btn-label min-h-[38px] text-[13px]"
-                >
-                  <MonitorUp className="h-4 w-4" /> {t('screenShareBtn')}
-                </button>
-              </div>
+          <div className="stage-welcome">
+            {!inAnyFullscreen && (
+              <button type="button" aria-label={t('fullscreenBtn')} title={t('fullscreenBtn')}
+                className="welcome-expand" onClick={() => void toggleFullscreen()}>
+                <Maximize2 size={19} />
+              </button>
             )}
+            <div className="my-auto px-4 py-6 text-center">
+              <h3 className="text-2xl font-bold tracking-tight">{t('stageReadyTitle')}</h3>
+              <p className="mx-auto mt-2 max-w-sm text-[15px]">
+                {canControl ? t('stageHostHint') : t('stageGuestHint')}
+              </p>
+              {canControl && (
+                <div className="stage-sources">
+                  <button type="button" onClick={onSwitchSourceBrowser}>
+                    <Globe aria-hidden="true" /> {t('openSharedBrowser')}
+                  </button>
+                  <button type="button" onClick={() => void onStartScreenShare('motion')}>
+                    <MonitorUp aria-hidden="true" /> {t('screenShareBtn')}
+                  </button>
+                  {!inAnyFullscreen && isHost && (
+                    <label className="cursor-pointer focus-within:outline">
+                      <Upload aria-hidden="true" /> {t('uploadFile')}
+                      <RoomFileInput roomId={roomId} onQueued={onOpenFiles} />
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1196,7 +1102,7 @@ export function StageView({
               const img = e.currentTarget;
               handleMediaDimensions(img.naturalWidth, img.naturalHeight);
             }}
-            className="max-h-full max-w-full select-none object-contain"
+            className="h-full w-full select-none object-contain"
             draggable={false}
           />
         )}
@@ -1210,7 +1116,7 @@ export function StageView({
               const img = e.currentTarget;
               handleMediaDimensions(img.naturalWidth, img.naturalHeight);
             }}
-            className="max-h-full max-w-full select-none bg-white object-contain"
+            className="h-full w-full select-none object-contain"
             draggable={false}
           />
         )}
@@ -1304,7 +1210,7 @@ export function StageView({
                   'Trình duyệt không phát được video MP4 này. Hãy xuất lại video theo chuẩn MP4 (H.264 + AAC, fast-start).'
                 )
               }
-              className="max-h-full max-w-full object-contain"
+              className="h-full w-full object-contain"
             />
 
             {autoplayBlocked && (
@@ -1464,7 +1370,7 @@ export function StageView({
 
         {/* Floating Active Annotation Thread Card (Layer 2 Liquid Glass Popover) */}
         {selectedStageAnn && !saveOpen && (
-          <div className="apple-glass pointer-events-auto absolute bottom-16 left-3 z-[28] w-72 max-w-[calc(100%-1.5rem)] rounded-[18px] p-3.5 text-xs">
+          <div className="note-thread apple-glass pointer-events-auto absolute bottom-16 left-3 z-[28] w-72 max-w-[calc(100%-1.5rem)] rounded-[18px] p-3.5 text-xs">
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded-full bg-[var(--accent-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]">
@@ -1642,7 +1548,7 @@ export function StageView({
                   }}
                   className="pointer-events-none absolute z-30 flex flex-col items-center gap-1.5"
                 >
-                  <div className="apple-glass-clear pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs">
+                  <div className="cinema-bar apple-glass-clear pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs">
                     <div className="flex items-center gap-0.5 rounded-full bg-[var(--media-fill)] p-0.5">
                       <button
                         type="button"
@@ -1806,7 +1712,7 @@ export function StageView({
                     className="pointer-events-none absolute z-30 flex flex-col items-center gap-2"
                   >
                     {stageMode === 'annotate' && (
-                      <div className="apple-glass-clear pointer-events-auto max-w-full rounded-[20px] px-3 py-2">
+                      <div className="apple-glass-clear cinema-shelf pointer-events-auto rounded-[20px]">
                         {renderDrawingTools(true)}
                       </div>
                     )}
@@ -1857,6 +1763,7 @@ export function StageView({
                         <input
                           type="range"
                           min={0}
+                          aria-label={t('videoPosition')}
                           max={duration || 100}
                           step={0.1}
                           value={Math.min(currentTime, duration || 100)}
@@ -1875,12 +1782,9 @@ export function StageView({
 
         {/* Save Annotation Sheet Modal (Content Layer Card) */}
         {saveOpen && (
-          <div className="absolute inset-0 z-40 flex items-center justify-center bg-[var(--scrim)] p-4">
-            <form
-              onSubmit={handleConfirmSaveNote}
-              className="apple-card w-full max-w-md p-5 shadow-2xl"
-            >
-              <h4 className="text-[16px] font-bold text-[var(--label)]">
+          <Sheet titleId="note-title" className="note-sheet" onDismiss={() => !savingNote && setSaveOpen(false)}>
+            <form onSubmit={handleConfirmSaveNote}>
+              <h4 id="note-title">
                 {t('saveNoteTitle')}{' '}
                 {activeKind === 'mp4'
                   ? `(${formatTime(currentTime)})`
@@ -1892,7 +1796,7 @@ export function StageView({
                 {t('saveNoteDesc')}
               </p>
 
-              <div className="mt-3 flex flex-wrap gap-1.5">
+              <div className="mt-3 grid grid-cols-2 gap-2">
                 {(['feedback', 'question', 'issue', 'highlight'] as const).map((cat) => (
                   <button
                     key={cat}
@@ -1911,6 +1815,8 @@ export function StageView({
               </div>
 
               <textarea
+                aria-label={t('saveNotePlaceholder')}
+                data-initial-focus
                 rows={3}
                 value={noteMessage}
                 onChange={(e) => setNoteMessage(e.target.value)}
@@ -1951,13 +1857,13 @@ export function StageView({
                 </button>
               </div>
             </form>
-          </div>
+          </Sheet>
         )}
       </div>
 
       {/* NORMAL MODE Bottom Stage Controls */}
-      {!inAnyFullscreen && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--separator)] bg-[var(--bg-cell)] px-3 py-2 text-xs">
+      {!inAnyFullscreen && activeKind !== 'none' && (
+        <div data-source={activeKind} className="stage-playback flex flex-wrap items-center justify-between gap-3 border-t border-[var(--separator)] bg-[var(--bg-cell)] px-3 py-2 text-xs">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {activeKind === 'mp4' && !localPreview && (
               <>
@@ -1989,6 +1895,7 @@ export function StageView({
                   <input
                     type="range"
                     min={0}
+                    aria-label={t('videoPosition')}
                     max={duration || 100}
                     step={0.1}
                     value={Math.min(currentTime, duration || 100)}
@@ -2080,34 +1987,37 @@ export function StageView({
 
           {/* Volume, Mute & Fullscreen */}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMuted((m) => !m)}
-              aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-              title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-              className="apple-btn-tinted min-h-[32px] px-2 py-1"
-            >
-              {muted || volume === 0 ? (
-                <VolumeX className="h-4 w-4 text-[var(--red-text)]" />
-              ) : (
-                <Volume2 className="h-4 w-4 text-[var(--label)]" />
-              )}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={muted ? 0 : volume}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setVolume(v);
-                if (v > 0 && muted) setMuted(false);
-              }}
-              aria-label="Âm lượng"
-              className="hidden h-1.5 w-20 cursor-pointer accent-[var(--accent-fill)] sm:block"
-            />
-
+            {['browser', 'mp4', 'screenshare'].includes(activeKind) && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMuted((m) => !m)}
+                  aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+                  title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+                  className="apple-btn-tinted min-h-[32px] px-2 py-1"
+                >
+                  {muted || volume === 0 ? (
+                    <VolumeX className="h-4 w-4 text-[var(--red-text)]" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 text-[var(--label)]" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setVolume(v);
+                    if (v > 0 && muted) setMuted(false);
+                  }}
+                  aria-label="Âm lượng"
+                  className="hidden h-1.5 w-20 cursor-pointer accent-[var(--accent-fill)] sm:block"
+                />
+              </>
+            )}
             <button
               type="button"
               onClick={() => void toggleFullscreen()}

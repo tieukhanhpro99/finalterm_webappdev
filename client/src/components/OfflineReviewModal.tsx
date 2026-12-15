@@ -1,3 +1,5 @@
+import { Sheet } from './Sheet.js';
+import { useT } from '../i18n/translations.js';
 import { useEffect, useRef, useState } from 'react';
 import { Clock, WifiOff, X } from 'lucide-react';
 import type { CachedAnnotationRecord } from '../lib/offlineCache.js';
@@ -9,8 +11,8 @@ interface Props {
   onClose: () => void;
 }
 
-function formatTs(sec: number | null): string {
-  if (sec === null) return 'Khung hình đã lưu';
+function formatTs(sec: number | null, lang: string): string {
+  if (sec === null) return lang === 'vi' ? 'Khung hình đã lưu' : 'Saved frame';
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
   const rem = s % 60;
@@ -18,20 +20,12 @@ function formatTs(sec: number | null): string {
 }
 
 export function OfflineReviewModal({ roomName, annotations, onClose }: Props) {
-  const [selected, setSelected] = useState<CachedAnnotationRecord | null>(
-    annotations[0] ?? null
-  );
+  const [selected, setSelected] = useState<CachedAnnotationRecord | null>(annotations[0] ?? null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [imgDim, setImgDim] = useState<{ w: number; h: number }>({ w: 480, h: 270 });
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  const { t, lang } = useT();
 
   useEffect(() => {
     const container = containerRef.current;
@@ -68,7 +62,7 @@ export function OfflineReviewModal({ roomName, annotations, onClose }: Props) {
             Math.min(p0.x, p1.x),
             Math.min(p0.y, p1.y),
             Math.max(2, Math.abs(p1.x - p0.x)),
-            Math.max(2, Math.abs(p1.y - p0.y))
+            Math.max(2, Math.abs(p1.y - p0.y)),
           );
           ctx.restore();
           continue;
@@ -84,8 +78,14 @@ export function OfflineReviewModal({ roomName, annotations, onClose }: Props) {
           ctx.stroke();
           ctx.beginPath();
           ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p1.x - headLen * Math.cos(angle - Math.PI / 6), p1.y - headLen * Math.sin(angle - Math.PI / 6));
-          ctx.lineTo(p1.x - headLen * Math.cos(angle + Math.PI / 6), p1.y - headLen * Math.sin(angle + Math.PI / 6));
+          ctx.lineTo(
+            p1.x - headLen * Math.cos(angle - Math.PI / 6),
+            p1.y - headLen * Math.sin(angle - Math.PI / 6),
+          );
+          ctx.lineTo(
+            p1.x - headLen * Math.cos(angle + Math.PI / 6),
+            p1.y - headLen * Math.sin(angle + Math.PI / 6),
+          );
           ctx.closePath();
           ctx.fill();
           ctx.restore();
@@ -108,37 +108,36 @@ export function OfflineReviewModal({ roomName, annotations, onClose }: Props) {
   }, [selected, imgDim]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
-      <div className="apple-scrim" onClick={onClose} aria-hidden="true" />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="offline-review-title"
-        className="apple-sheet sm:apple-card relative z-10 flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden"
-      >
-        <div className="apple-sheet-grabber sm:hidden" />
-        <div className="flex items-center justify-between border-b border-[var(--separator)] px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <WifiOff className="h-4 w-4 text-[var(--amber-text)]" />
-            <div>
-              <h3 id="offline-review-title" className="text-[16px] font-bold text-[var(--label)]">
-                Xem ngoại tuyến — {roomName}
-              </h3>
-              <p className="text-[12px] text-[var(--label-2)]">
-                Hiển thị ghi chú và ảnh xem trước có vòng khoanh đã lưu trong bộ nhớ PWA.
-              </p>
-            </div>
+    <Sheet titleId="offline-review-title" className="offline-sheet" onDismiss={onClose}>
+      <div className="flex items-center justify-between border-b border-[var(--separator)] px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <WifiOff className="h-4 w-4 text-[var(--amber-text)]" />
+          <div>
+            <h3 id="offline-review-title" className="text-[16px] font-bold text-[var(--label)]">
+              {roomName}
+            </h3>
+            <p className="text-[12px] text-[var(--label-2)]">
+              {lang === 'vi' ? 'Bản lưu ngoại tuyến' : 'Offline copy'} · {annotations.length}{' '}
+              {t('notesTab')}
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng hộp thoại xem ngoại tuyến"
-            className="apple-icon-btn"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
+        <button type="button" onClick={onClose} aria-label={t('closePanel')} className="apple-icon-btn">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
+      {!annotations.length ? (
+        <div className="panel-empty">
+          <Clock aria-hidden="true" />
+          <h3>{t('emptyNotes')}</h3>
+          <p>
+            {lang === 'vi'
+              ? 'Mở phòng khi có mạng để lưu ghi chú trên thiết bị này.'
+              : 'Open the room online to save its notes on this device.'}
+          </p>
+        </div>
+      ) : (
         <div className="grid flex-1 gap-4 overflow-y-auto p-4 md:grid-cols-[1fr_290px]">
           <div
             ref={containerRef}
@@ -154,49 +153,44 @@ export function OfflineReviewModal({ roomName, annotations, onClose }: Props) {
                     h: e.currentTarget.naturalHeight,
                   });
                 }}
-                className="max-h-full max-w-full object-contain"
+                className="h-full w-full object-contain"
               />
             ) : (
               <p className="text-xs text-[var(--media-label-2)]">
-                Không có ảnh xem trước cho ghi chú này.
+                {lang === 'vi' ? 'Không có ảnh xem trước.' : 'No preview available.'}
               </p>
             )}
             <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
           </div>
 
           <div className="space-y-2 overflow-y-auto">
-            {annotations.length === 0 ? (
-              <p className="text-[13px] text-[var(--label-2)]">
-                Chưa có ghi chú nào được cache cho phòng này.
-              </p>
-            ) : (
-              annotations.map((rec) => (
-                <button
-                  key={rec.id}
-                  type="button"
-                  onClick={() => setSelected(rec)}
-                  className={`w-full rounded-[14px] border p-3 text-left text-xs transition ${
-                    selected?.id === rec.id
-                      ? 'border-[var(--accent)] bg-[var(--accent-tint)]'
-                      : 'border-[var(--separator)] bg-[var(--fill-2)] hover:bg-[var(--fill)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--accent-text)]">
-                    <span className="flex items-center gap-1 font-mono">
-                      <Clock className="h-3 w-3" />
-                      {formatTs(rec.annotation.timestampSec)}
-                    </span>
-                    <span className="text-[var(--label-2)]">{rec.annotation.authorName}</span>
-                  </div>
-                  <p className="mt-1 text-[13px] font-medium text-[var(--label)]">
-                    {rec.annotation.message}
-                  </p>
-                </button>
-              ))
-            )}
+            {annotations.map((rec) => (
+              <button
+                key={rec.id}
+                aria-pressed={selected?.id === rec.id}
+                type="button"
+                onClick={() => setSelected(rec)}
+                className={`w-full rounded-[14px] border p-3 text-left text-xs transition ${
+                  selected?.id === rec.id
+                    ? 'border-[var(--accent)] bg-[var(--accent-tint)]'
+                    : 'border-[var(--separator)] bg-[var(--fill-2)] hover:bg-[var(--fill)]'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--accent-text)]">
+                  <span className="flex items-center gap-1 font-mono">
+                    <Clock className="h-3 w-3" />
+                    {formatTs(rec.annotation.timestampSec, lang)}
+                  </span>
+                  <span className="text-[var(--label-2)]">{rec.annotation.authorName}</span>
+                </div>
+                <p className="mt-1 text-[13px] font-medium text-[var(--label)]">
+                  {rec.annotation.message}
+                </p>
+              </button>
+            ))}
           </div>
         </div>
-      </div>
-    </div>
+      )}
+    </Sheet>
   );
 }

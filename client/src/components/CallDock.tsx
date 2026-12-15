@@ -157,7 +157,7 @@ export function CallDock({
   }
 
   return (
-    <div className="apple-glass fixed bottom-3 left-3 z-40 max-w-[calc(100vw-1.5rem)] rounded-[22px] p-3">
+    <div className="call-dock apple-glass fixed bottom-3 left-3 z-40 max-w-[calc(100vw-1.5rem)] rounded-[22px] p-3">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <span className="status-dot animate-pulse bg-[var(--green)]" aria-hidden="true" />

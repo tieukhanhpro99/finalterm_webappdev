@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  CircleAlert,
   Check,
   Copy,
   Languages,
   MoreHorizontal,
   PanelRightOpen,
+  PanelRightClose,
+  UserPlus,
   Share2,
   WifiOff,
 } from 'lucide-react';
@@ -39,7 +42,7 @@ import { PullDownMenu } from '../components/PullDownMenu.js';
 import { confirmDialog } from '../stores/dialogStore.js';
 import { inkHexFor } from '../lib/ink.js';
 import { StageView } from '../components/StageView.js';
-import { RoomDrawer, type LaserLatencySummary } from '../components/RoomDrawer.js';
+import { RoomDrawer, type RoomTab, type LaserLatencySummary } from '../components/RoomDrawer.js';
 import { CallDock } from '../components/CallDock.js';
 import { OfflineReviewModal } from '../components/OfflineReviewModal.js';
 
@@ -103,7 +106,15 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const [drawerTab, setDrawerTab] = useState<RoomTab>('annotations');
+  const [panelHidden, setPanelHidden] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => {
+    const wide = window.matchMedia('(min-width: 64rem)');
+    const closeMobilePanel = () => { if (wide.matches) setDrawerOpen(false); };
+    wide.addEventListener('change', closeMobilePanel);
+    return () => wide.removeEventListener('change', closeMobilePanel);
+  }, []);
   const [copied, setCopied] = useState(false);
   const [driftMs, setDriftMs] = useState(0);
   const [nekoStats, setNekoStats] = useState<WebRtcStatsSnapshot | null>(null);
@@ -356,6 +367,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
   if (error || !snapshot || !session) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-4 bg-[var(--bg-grouped)] px-4 text-center">
+        <CircleAlert size={48} className="text-[var(--red-text)]" aria-hidden="true" />
         <p role="alert" className="max-w-sm text-[15px] font-medium text-[var(--red-text)]">
           {error ?? t('roomLoadFailed')}
         </p>
@@ -412,6 +424,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
     sourceType: StageSourceType,
     mediaId?: string
   ) => {
+    setDrawerOpen(false);
     setLocalHostPreviewAsset(null);
     socket.emit('stage:set-source', {
       roomId,
@@ -545,6 +558,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
 
   const handleJumpAnnotation = (annotationId: string) => {
     setLocalHostPreviewAsset(null);
+    setDrawerOpen(false);
     socket.emit('annotation:jump', { roomId, annotationId });
   };
 
@@ -603,13 +617,10 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
     await api.resetRoomNekoProfile(roomId);
   };
 
-  const handleSendChat = (content: string): Promise<void> => {
-    return new Promise((resolve, reject) => {
-      socket.emit('chat:send', { roomId, content }, (ack) => {
-        if (ack?.ok) resolve();
-        else reject(new Error(ack?.error ?? 'Không thể gửi tin nhắn.'));
-      });
-    });
+  const handleSendChat = async (content: string) => {
+    if (!socket.connected) throw new Error(t('chatSendError'));
+    const ack = await socket.timeout(10000).emitWithAck('chat:send', { roomId, content }).catch(() => null);
+    if (!ack?.ok) throw new Error(ack?.error ?? t('chatSendError'));
   };
 
   const handleSendReaction = (emoji: string) => {
@@ -624,10 +635,11 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
   const onlineMembers = snapshot.members.filter((m) => m.online);
 
   return (
-    <div className="flex h-dvh flex-col bg-[var(--bg-grouped)]">
+    <div data-collapsed={panelHidden} className="studio flex h-dvh flex-col bg-[var(--bg-grouped)]">
       {/* Layer 2: Functional Liquid Glass Top Bar (toolbars.md: uncluttered, overflow in More menu) */}
       <div
-        className="px-2.5 pt-2 sm:px-3"
+        inert={drawerOpen}
+        className="studio-header"
         style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
       >
         <header className="apple-glass flex items-center justify-between gap-2 rounded-[18px] px-2.5 py-2 sm:px-3">
@@ -650,8 +662,10 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
                   {snapshot.room.code}
                 </span>
               </div>
+              <p className="font-mono text-xs tracking-wider text-[var(--accent-text)] sm:hidden">{snapshot.room.code}</p>
               <p className="hidden truncate text-[12px] text-[var(--label-2)] sm:block">
-                {session.displayName} · {isHost ? t('hostRole') : t('guestRole')}
+                <span className={`status-dot mr-1.5 ${connected && isOnline ? 'bg-[var(--green)]' : 'bg-[var(--amber)]'}`} />
+                {!isOnline ? t('offlineBadge') : connected ? t('connectedStatus') : t('reconnectingStatus')} · {session.displayName}
               </p>
             </div>
           </div>
@@ -684,12 +698,12 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
               type="button"
               onClick={() => void handleCopyInvite()}
               aria-label={t('inviteLink')}
-              className="apple-btn-tinted apple-hit-target hidden px-3 text-[13px] sm:inline-flex"
+              className="invite-button apple-btn-prominent apple-hit-target hidden px-4 text-sm sm:inline-flex"
             >
               {copied ? (
                 <Check className="h-4 w-4 text-[var(--green-text)]" aria-hidden="true" />
               ) : (
-                <Copy className="h-4 w-4" aria-hidden="true" />
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
               )}
               <span>{copied ? t('copiedLink') : t('inviteLink')}</span>
             </button>
@@ -763,12 +777,17 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
               ]}
             />
 
+            <button type="button" className="apple-icon-btn hidden lg:inline-flex"
+              onClick={() => setPanelHidden(!panelHidden)} title={t('drawerBtn')}
+              aria-label={t('drawerBtn')} aria-expanded={!panelHidden}>
+              {panelHidden ? <PanelRightOpen size={19} /> : <PanelRightClose size={19} />}
+            </button>
             <button
               type="button"
               onClick={() => setDrawerOpen((o) => !o)}
               aria-label={t('drawerBtn')}
               aria-expanded={drawerOpen}
-              className="apple-btn-tinted apple-hit-target bg-[var(--accent-tint)] px-2.5 text-[13px] font-semibold text-[var(--accent-text)] sm:px-3 lg:hidden"
+              className="mobile-panel-toggle apple-btn-tinted apple-hit-target bg-[var(--accent-tint)] px-2.5 text-[13px] font-semibold text-[var(--accent-text)] sm:px-3 lg:hidden"
             >
               <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
               <span className="hidden sm:inline">{t('drawerBtn')}</span>
@@ -779,7 +798,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
 
       {/* Main Stage-First Body */}
       <main className="flex min-h-0 flex-1 gap-3 p-2.5 sm:p-3">
-        <div className="min-w-0 flex-1">
+        <div inert={drawerOpen} className="min-w-0 flex-1">
           <StageView
             roomId={roomId}
             currentMemberKey={session.memberKey}
@@ -830,6 +849,11 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
             onJumpAnnotation={handleJumpAnnotation}
             onNavigateNeko={handleNavigateNeko}
             onStopNeko={handleStopNeko}
+            onOpenFiles={() => {
+              setPanelHidden(false);
+              setDrawerTab('media');
+              setDrawerOpen(!window.matchMedia('(min-width: 64rem)').matches);
+            }}
             onSwitchSourceBrowser={() => handleSelectSource('browser')}
             onDriftUpdate={setDriftMs}
             onNekoStatsUpdate={setNekoStats}
@@ -837,6 +861,9 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
         </div>
 
         <RoomDrawer
+          tab={drawerTab}
+          setTab={setDrawerTab}
+          onOpenTab={(tab) => { setDrawerTab(tab); setDrawerOpen(true); }}
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           roomId={roomId}

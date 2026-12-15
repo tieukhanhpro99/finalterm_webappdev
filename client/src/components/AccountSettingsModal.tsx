@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Check, KeyRound, LogOut, Mail, ShieldCheck, User, X } from 'lucide-react';
+import { Sheet } from './Sheet.js';
+import { inkStyle, initialsOf } from '../lib/ink.js';
+import { useState } from 'react';
+import { Check, LogOut, ShieldCheck, User, X } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuthStore } from '../stores/authStore.js';
 import { useT } from '../i18n/translations.js';
@@ -10,6 +12,12 @@ interface Props {
 }
 
 export function AccountSettingsModal({ open, onClose }: Props) {
+  if (!open) return null;
+  return <AccountSettings onClose={onClose} />;
+}
+
+function AccountSettings({ onClose }: Pick<Props, 'onClose'>) {
+  const [security, setSecurity] = useState(false);
   const { session, setSession } = useAuthStore();
   const { t } = useT();
 
@@ -28,16 +36,7 @@ export function AccountSettingsModal({ open, onClose }: Props) {
 
   const [revokingOthers, setRevokingOthers] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
-
-  if (!open || !session || session.role !== 'host') return null;
+  if (!session || session.role !== 'host') return null;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,6 +85,7 @@ export function AccountSettingsModal({ open, onClose }: Props) {
 
   const handleRevokeOthers = async () => {
     setRevokingOthers(true);
+    setPwErr(null);
     setPwMsg(null);
     try {
       const res = await api.logoutAllOtherDevices();
@@ -98,180 +98,130 @@ export function AccountSettingsModal({ open, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
-      <div className="apple-scrim" onClick={onClose} aria-hidden="true" />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="account-settings-title"
-        className="apple-sheet sm:apple-card relative z-10 max-h-[92vh] w-full max-w-lg overflow-y-auto px-5 pb-6 pt-2 sm:p-6"
-      >
-        <div className="apple-sheet-grabber sm:hidden" />
-
-        <div className="flex items-center justify-between border-b border-[var(--separator)] py-3">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-5 w-5 text-[var(--accent-text)]" />
-            <h2 id="account-settings-title" className="text-[17px] font-bold text-[var(--label)]">
-              {t('accountSettingsTitle')}
-            </h2>
+    <Sheet titleId="account-title" className="account-sheet" onDismiss={onClose}>
+      <header className="sheet-title">
+        <h2 id="account-title">{t('accountSettingsTitle')}</h2>
+        <button type="button" onClick={onClose} aria-label={t('closePanel')} className="apple-icon-btn">
+          <X size={19} />
+        </button>
+      </header>
+      <div className="account-body">
+        <aside>
+          <div className="account-identity">
+            <span className="apple-avatar" style={inkStyle(session.memberKey)} aria-hidden="true">
+              {initialsOf(session.displayName)}
+            </span>
+            <div className="min-w-0">
+              <strong className="block truncate text-lg">{session.displayName}</strong>
+              <span className="block truncate text-sm text-[var(--label-2)]">@{session.username}</span>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng cài đặt tài khoản"
-            className="apple-icon-btn"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Profile & Email Form */}
-        <form
-          onSubmit={handleSaveProfile}
-          className="mt-4 space-y-3.5 border-b border-[var(--separator)] pb-5"
-        >
-          <p className="text-[13px] text-[var(--label-2)]">
-            Username: <span className="font-mono font-medium text-[var(--label)]">{session.username}</span>
-          </p>
-
-          <div>
-            <label
-              htmlFor="account-display-name"
-              className="apple-label flex items-center gap-1.5"
-            >
-              <User className="h-3.5 w-3.5" /> {t('displayNameLabel')}
+          <div role="group" aria-label={t('accountBtn')} className="account-nav">
+            <button type="button" aria-pressed={!security} onClick={() => setSecurity(false)}>
+              <User size={18} />
+              {t('personalInfo')}
+            </button>
+            <button type="button" aria-pressed={security} onClick={() => setSecurity(true)}>
+              <ShieldCheck size={18} />
+              {t('security')}
+            </button>
+          </div>
+        </aside>
+        <section>
+          <form hidden={security} onSubmit={handleSaveProfile}>
+            <h3>{t('personalInfo')}</h3>
+            <label>
+              {t('displayNameLabel')}
+              <input
+                type="text"
+                required
+                maxLength={40}
+                autoComplete="name"
+                value={displayName}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  setProfileMsg(null);
+                }}
+                className="apple-field"
+              />
             </label>
-            <input
-              id="account-display-name"
-              type="text"
-              required
-              maxLength={40}
-              autoComplete="name"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="apple-field"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="account-email"
-              className="apple-label flex items-center gap-1.5"
-            >
-              <Mail className="h-3.5 w-3.5" /> {t('emailLabel')}
+            <label>
+              {t('emailOptionalLabel')}
+              <input
+                type="email"
+                autoComplete="email"
+                value={email}
+                placeholder="name@example.com"
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setProfileMsg(null);
+                }}
+                className="apple-field"
+              />
             </label>
-            <input
-              id="account-email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@example.com"
-              className="apple-field"
-            />
-          </div>
-
-          {profileErr && (
-            <p className="text-[13px] font-medium text-[var(--red-text)]">{profileErr}</p>
-          )}
-          {profileMsg && (
-            <p className="flex items-center gap-1 text-[13px] font-medium text-[var(--green-text)]">
-              <Check className="h-4 w-4" /> {profileMsg}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={savingProfile}
-            className="apple-btn-prominent px-5 text-[13px]"
-          >
-            {savingProfile ? t('processing') : t('saveProfileBtn')}
-          </button>
-        </form>
-
-        {/* Change Password & Sessions */}
-        <form onSubmit={handleChangePassword} className="mt-5 space-y-3">
-          <div className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--label)]">
-            <KeyRound className="h-4 w-4 text-[var(--amber-text)]" />
-            <span>{t('changePasswordTitle')}</span>
-          </div>
-
-          <div>
-            <label htmlFor="account-current-password" className="sr-only">
-              {t('currentPasswordPlaceholder')}
-            </label>
-            <input
-              id="account-current-password"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              placeholder={t('currentPasswordPlaceholder')}
-              className="apple-field"
-            />
-          </div>
-          <div>
-            <label htmlFor="account-new-password" className="sr-only">
-              {t('newPasswordPlaceholder')}
-            </label>
-            <input
-              id="account-new-password"
-              type="password"
-              required
-              minLength={6}
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder={t('newPasswordPlaceholder')}
-              className="apple-field"
-            />
-          </div>
-          <div>
-            <label htmlFor="account-confirm-password" className="sr-only">
-              {t('confirmPasswordPlaceholder')}
-            </label>
-            <input
-              id="account-confirm-password"
-              type="password"
-              required
-              minLength={6}
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder={t('confirmPasswordPlaceholder')}
-              className="apple-field"
-            />
-          </div>
-
-          {pwErr && <p className="text-[13px] font-medium text-[var(--red-text)]">{pwErr}</p>}
-          {pwMsg && (
-            <p className="flex items-center gap-1 text-[13px] font-medium text-[var(--green-text)]">
-              <Check className="h-4 w-4" /> {pwMsg}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            {profileErr && <p role="alert">{profileErr}</p>}
+            {profileMsg && (
+              <p role="status">
+                <Check size={17} />
+                {profileMsg}
+              </p>
+            )}
             <button
               type="submit"
-              disabled={savingPw}
-              className="apple-btn-tinted px-4 text-[13px]"
+              disabled={savingProfile || !displayName.trim()}
+              className="apple-btn-prominent"
             >
+              {savingProfile ? t('processing') : t('saveProfileBtn')}
+            </button>
+          </form>
+          <form hidden={!security} onSubmit={handleChangePassword}>
+            <h3>{t('changePasswordBtn')}</h3>
+            {(
+              [
+                ['currentPasswordPlaceholder', currentPassword, setCurrentPassword],
+                ['newPasswordPlaceholder', newPassword, setNewPassword],
+                ['confirmPasswordPlaceholder', confirmPassword, setConfirmPassword],
+              ] as const
+            ).map(([key, value, update], index) => (
+              <label key={key}>
+                {t(key)}
+                <input
+                  type="password"
+                  required
+                  minLength={index === 0 ? undefined : 6}
+                  autoComplete={index === 0 ? 'current-password' : 'new-password'}
+                  value={value}
+                  onChange={(e) => {
+                    update(e.target.value);
+                    setPwMsg(null);
+                  }}
+                  className="apple-field"
+                />
+              </label>
+            ))}
+            <p className="text-sm text-[var(--label-2)]">{t('securityHint')}</p>
+            {pwErr && <p role="alert">{pwErr}</p>}
+            {pwMsg && (
+              <p role="status">
+                <Check size={17} />
+                {pwMsg}
+              </p>
+            )}
+            <button type="submit" disabled={savingPw || revokingOthers} className="apple-btn-prominent">
               {savingPw ? t('processing') : t('changePasswordBtn')}
             </button>
-
             <button
               type="button"
-              disabled={revokingOthers}
-              onClick={() => void handleRevokeOthers()}
-              className="apple-btn-tinted bg-[var(--red-tint)] px-3.5 text-[13px] text-[var(--red-text)]"
+              disabled={savingPw || revokingOthers}
+              onClick={handleRevokeOthers}
+              className="apple-btn-tinted bg-[var(--red-tint)] text-[var(--red-text)]"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut size={17} />
               {t('logoutOtherDevicesBtn')}
             </button>
-          </div>
-        </form>
+          </form>
+        </section>
       </div>
-    </div>
+    </Sheet>
   );
 }

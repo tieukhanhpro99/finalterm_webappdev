@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import {
   ChevronRight,
   Download,
-  Film,
+  Clapperboard,
+  Ticket,
   FolderLock,
   Languages,
   LogOut,
@@ -18,6 +19,7 @@ import {
 import type { BrowserProfileInfo, RoomSummary } from '@fauve/shared';
 import { api } from '../lib/api.js';
 import { useAuthStore } from '../stores/authStore.js';
+import { FauveBrand } from '../components/FauveBrand.js';
 import { usePWA } from '../hooks/usePWA.js';
 import { useI18nStore, useT } from '../i18n/translations.js';
 import { AccountSettingsModal } from '../components/AccountSettingsModal.js';
@@ -188,27 +190,14 @@ export function DashboardPage({ onOpenRoom }: Props) {
   };
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-grouped)] pb-12">
+    <div className="library min-h-dvh bg-[var(--bg-grouped)] pb-12">
       {/* Layer 2: Floating Sticky Liquid Glass Toolbar (single row on all widths) */}
       <div
         className="sticky top-0 z-30 px-4 pt-3 sm:px-6"
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
       >
         <header className="apple-glass mx-auto flex max-w-5xl items-center justify-between gap-3 rounded-[20px] px-3.5 py-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-[var(--accent-fill)] text-white shadow-sm">
-              <Film className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <span className="block truncate text-[15px] font-bold tracking-tight text-[var(--label)]">
-                Fauve
-              </span>
-              <span className="block truncate text-[12px] text-[var(--label-2)]">
-                {session?.role === 'host' ? t('hostRole') : t('guestRole')}
-              </span>
-            </div>
-          </div>
-
+          <FauveBrand />
           <div className="flex shrink-0 items-center gap-2">
             {!isOnline && (
               <span
@@ -246,7 +235,9 @@ export function DashboardPage({ onOpenRoom }: Props) {
 
             <PullDownMenu
               label={t('moreActions')}
-              icon={<MoreHorizontal className="h-4 w-4" aria-hidden="true" />}
+              icon={<span className="apple-avatar" style={inkStyle(session?.memberKey)} aria-hidden="true">
+                {initialsOf(session?.displayName)}
+              </span>}
               header={
                 <div className="flex items-center gap-2.5">
                   <span
@@ -301,35 +292,28 @@ export function DashboardPage({ onOpenRoom }: Props) {
 
       {/* Layer 1: Opaque Content Layer */}
       <main className="mx-auto max-w-5xl space-y-7 px-4 pt-6 sm:px-6">
-        {/* Apple Large Title Greeting + User's Fauve Ink */}
-        <div className="flex items-center justify-between gap-4 px-1">
+        {/* Room library greeting */}
+        <div className="library-welcome">
           <div className="min-w-0">
             <h1
-              className="truncate text-[28px] font-bold leading-[34px] tracking-tight text-[var(--label)] sm:text-[34px] sm:leading-[41px]"
+              className="truncate text-[28px] font-bold leading-[34px] tracking-tight sm:text-[34px] sm:leading-[41px]"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               {t('hello')}, {session?.displayName}
             </h1>
-            <p className="mt-1 text-[15px] text-[var(--label-2)]">{t('brandTagline')}</p>
+            <p className="mt-1 text-[15px] text-white">{t('brandTagline')}</p>
           </div>
-          <span
-            className="apple-avatar hidden h-10 w-10 text-[14px] sm:inline-flex"
-            style={inkStyle(session?.memberKey)}
-            title={t('yourInk')}
-            aria-hidden="true"
-          >
-            {initialsOf(session?.displayName)}
-          </span>
         </div>
 
         {/* Actions Grid — max 1 prominent button per view (buttons.md) */}
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className={session?.role === 'host' ? 'grid gap-4 md:grid-cols-2' : ''}>
           {session?.role === 'host' && (
             <form onSubmit={handleCreateRoom} className="apple-card p-5">
-              <h2 className="text-[17px] font-semibold leading-[22px] text-[var(--label)]">
+              <h2 className="flex items-center gap-2 text-[19px] font-semibold tracking-tight">
+                <Clapperboard size={21} aria-hidden="true" className="text-[var(--accent-text)]" />
                 {t('createRoomTitle')}
               </h2>
-              <p className="mt-1 text-[13px] leading-[18px] text-[var(--label-2)]">
+              <p className="mt-2 text-[14px] leading-[20px] text-[var(--label-2)]">
                 {t('createRoomDesc')}
               </p>
               <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
@@ -343,7 +327,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
                   onChange={(e) => setNewRoomName(e.target.value)}
                   placeholder={t('createRoomPlaceholder')}
                   disabled={!isOnline}
-                  className="apple-field flex-1"
+                  className="apple-field min-w-0 flex-1"
                 />
                 <button
                   type="submit"
@@ -364,10 +348,11 @@ export function DashboardPage({ onOpenRoom }: Props) {
             }}
             className="apple-card p-5"
           >
-            <h2 className="text-[17px] font-semibold leading-[22px] text-[var(--label)]">
+            <h2 className="flex items-center gap-2 text-[19px] font-semibold tracking-tight">
+              <Ticket size={21} aria-hidden="true" className="text-[var(--accent-text)]" />
               {t('joinRoomTitle')}
             </h2>
-            <p className="mt-1 text-[13px] leading-[18px] text-[var(--label-2)]">
+            <p className="mt-2 text-[14px] leading-[20px] text-[var(--label-2)]">
               {t('joinRoomDesc')}
             </p>
             <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
@@ -377,20 +362,22 @@ export function DashboardPage({ onOpenRoom }: Props) {
               <input
                 id={`${uid}-join-code`}
                 type="text"
+                required
+                minLength={6}
                 maxLength={6}
                 autoCapitalize="characters"
                 autoCorrect="off"
                 spellCheck={false}
                 value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                onChange={(e) => setJoinCode(e.target.value.trim().toUpperCase())}
                 placeholder="A7K9P2"
                 disabled={!isOnline}
-                className="apple-field flex-1 font-mono uppercase tracking-[0.18em]"
+                className="apple-field min-w-0 flex-1 font-mono uppercase tracking-[0.18em]"
               />
               <button
                 type="submit"
-                disabled={!isOnline || !joinCode.trim()}
-                className="apple-btn-tinted min-h-[44px] shrink-0 px-4 text-[15px] text-[var(--blue-text)]"
+                disabled={!isOnline || joinCode.trim().length !== 6}
+                className="apple-btn-tinted min-h-[44px] shrink-0 px-4 text-[15px] bg-[var(--accent-tint)] text-[var(--accent-text)]"
               >
                 {t('joinRoomBtn')}
               </button>
@@ -416,7 +403,8 @@ export function DashboardPage({ onOpenRoom }: Props) {
           </div>
 
           {rooms.length === 0 ? (
-            <div className="apple-card px-6 py-10 text-center">
+            <div className="apple-card px-6 py-8 text-center">
+              <Clapperboard size={32} className="mx-auto mb-3 text-[var(--label-2)]" aria-hidden="true" />
               <p className="text-[17px] font-semibold text-[var(--label)]">{t('noRoomsTitle')}</p>
               <p className="mt-1 text-[14px] text-[var(--label-2)]">
                 {session?.role === 'host' ? t('noRoomsHost') : t('noRoomsGuest')}
@@ -429,7 +417,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
                 return (
                   <article
                     key={r.id}
-                    className="apple-card group relative flex flex-col justify-between transition duration-200 hover:border-[var(--label-3)]"
+                    className="apple-card group relative min-w-0 flex flex-col justify-between transition duration-200 hover:border-[var(--label-3)]"
                   >
                     <button
                       type="button"
