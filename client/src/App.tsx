@@ -1,0 +1,101 @@
+import { useEffect, useState } from 'react';
+import { useAuthStore } from './stores/authStore.js';
+import { AuthPage } from './pages/AuthPage.js';
+import { DashboardPage } from './pages/DashboardPage.js';
+import { RoomPage } from './pages/RoomPage.js';
+import { AppDialogHost } from './components/AppDialogHost.js';
+import { useT } from './i18n/translations.js';
+
+function getInitialQueryParams() {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    join: params.get('join')?.toUpperCase() || undefined,
+    room: params.get('room')?.toUpperCase() || undefined,
+  };
+}
+
+export function App() {
+  const { session, initialized, fetchMe } = useAuthStore();
+  const { t } = useT();
+  const initial = getInitialQueryParams();
+
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(
+    initial.room ?? null
+  );
+  const [pendingJoinCode, setPendingJoinCode] = useState<string | undefined>(
+    initial.join
+  );
+
+  useEffect(() => {
+    void fetchMe();
+  }, [fetchMe]);
+
+  const openRoom = (code: string) => {
+    const clean = code.trim().toUpperCase();
+    setActiveRoomCode(clean);
+    setPendingJoinCode(undefined);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('join');
+    url.searchParams.set('room', clean);
+    window.history.replaceState({}, '', url.toString());
+  };
+
+  const backToDashboard = () => {
+    setActiveRoomCode(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('room');
+    url.searchParams.delete('join');
+    window.history.replaceState({}, '', url.toString());
+  };
+
+  return (
+    <>
+      {renderScreen()}
+      <AppDialogHost />
+    </>
+  );
+
+  function renderScreen() {
+  if (!initialized) {
+    // loading.md: show something immediately; no branded splash (branding.md › launch screens)
+    return (
+      <div
+        role="status"
+        className="flex h-dvh flex-col items-center justify-center gap-3 bg-[var(--bg-grouped)] text-[15px] text-[var(--label-2)]"
+      >
+        <span className="apple-spinner" aria-hidden="true" />
+        {t('loadingApp')}
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <AuthPage
+        initialJoinCode={pendingJoinCode ?? activeRoomCode ?? undefined}
+        onAuthenticated={(redirectCode) => {
+          if (redirectCode) {
+            openRoom(redirectCode);
+          }
+        }}
+      />
+    );
+  }
+
+  if (activeRoomCode) {
+    return (
+      <RoomPage
+        roomCode={activeRoomCode}
+        onBack={backToDashboard}
+        onRequireGuestJoin={(code) => {
+          setPendingJoinCode(code);
+          setActiveRoomCode(null);
+        }}
+      />
+    );
+  }
+
+  return <DashboardPage onOpenRoom={openRoom} />;
+  }
+}
+export default App;

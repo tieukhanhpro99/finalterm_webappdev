@@ -1,0 +1,72 @@
+services:
+  fauve:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: fauve-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - fauve_data:/app/data
+      - /var/lib/fauve/profiles:/app/data/profiles
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      PORT: "3001"
+      DATA_DIR: "/app/data"
+      COOKIE_SECURE: "true"
+      PUBLIC_ORIGIN: "https://${FAUVE_DOMAIN:?Set FAUVE_DOMAIN}"
+      NEKO_MODE: "docker"
+      NEKO_IMAGE: "ghcr.io/m1k1o/neko/chromium:3"
+      ORACLE_PUBLIC_IP: "${ORACLE_PUBLIC_IP:?Set ORACLE_PUBLIC_IP}"
+      DOCKER_NETWORK: "deploy_fauve_neko"
+      HOST_PROFILES_DIR: "/var/lib/fauve/profiles"
+      HOST_CHROMIUM_CONF: "/home/ubuntu/fauve/deploy/neko/chromium.conf"
+      NEKO_PORT_START: "52000"
+      NEKO_MAX_CONTAINERS: "4"
+      NEKO_ADMIN_PASSWORD: "${NEKO_ADMIN_PASSWORD:?Set NEKO_ADMIN_PASSWORD}"
+      NEKO_USER_PASSWORD: "${NEKO_USER_PASSWORD:?Set NEKO_USER_PASSWORD}"
+      TURN_URLS: "${TURN_URLS:-}"
+      TURN_USERNAME: "${TURN_USERNAME:-}"
+      TURN_CREDENTIAL: "${TURN_CREDENTIAL:-}"
+    networks:
+      - fauve_internal
+      - fauve_neko
+
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    container_name: fauve-coturn
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - "-n"
+      - "--log-file=stdout"
+      - "--realm=${FAUVE_DOMAIN:?Set FAUVE_DOMAIN}"
+      - "--listening-port=3478"
+      - "--min-port=49152"
+      - "--max-port=49200"
+      - "--external-ip=${ORACLE_PUBLIC_IP:?Set ORACLE_PUBLIC_IP}"
+      - "--fingerprint"
+      - "--lt-cred-mech"
+      - "--user=${TURN_USERNAME:-fauve}:${TURN_CREDENTIAL:-change-me-turn-secret}"
+      - "--no-cli"
+      - "--no-multicast-peers"
+      - "--denied-peer-ip=127.0.0.0-127.255.255.255"
+      - "--denied-peer-ip=10.0.0.0-10.255.255.255"
+      - "--denied-peer-ip=172.16.0.0-172.31.255.255"
+      - "--denied-peer-ip=192.168.0.0-192.168.255.255"
+      - "--denied-peer-ip=169.254.0.0-169.254.255.255"
+      - "--denied-peer-ip=100.64.0.0-100.127.255.255"
+
+networks:
+  fauve_internal:
+    driver: bridge
+  fauve_neko:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+          gateway: 172.28.0.1
+
+volumes:
+  fauve_data:

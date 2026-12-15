@@ -1,0 +1,416 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RoomMember, ScreenShareState, WebRtcStatsSnapshot } from '@fauve/shared';
+import { api } from '../lib/api.js';
+import type { FauveSocket } from '../lib/socket.js';
+
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+export function useScreenShare(params: {
+  socket: FauveSocket;
+  roomId: string;
+  myMemberKey: string;
+  screenShare: ScreenShareState;
+  members: RoomMember[];
+  onStatsUpdate?: (stats: WebRtcStatsSnapshot | null) => void;
+}) {
+  const { socket, roomId, myMemberKey, screenShare, members, onStatsUpdate } = params;
+
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
+  const iceLoadedRef = useRef(false);
+
+  const isSharer = screenShare.active && screenShare.sharerKey === myMemberKey;
+
+  const ensureIceServers = useCallback(async () => {
+    if (iceLoadedRef.current) return iceServersRef.current;
+    try {
+      const { iceServers } = await api.getIceServers();
+      if (Array.isArray(iceServers) && iceServers.length > 0) {
+        iceServersRef.current = iceServers;
+      }
+      iceLoadedRef.current = true;
+    } catch {
+      // keep default STUN fallback
+    }
+    return iceServersRef.current;
+  }, []);
+
+  useEffect(() => {
+    if (roomId) {
+      void ensureIceServers();
+    }
+  }, [roomId, ensureIceServers]);
+
+  const closePeer = useCallback((peerKey: string) => {
+    const pc = pcsRef.current.get(peerKey);
+    if (pc) {
+      pc.close();
+      pcsRef.current.delete(peerKey);
+    }
+    pendingIceRef.current.delete(peerKey);
+  }, []);
+
+  const closeAllPeers = useCallback(() => {
+    for (const pc of pcsRef.current.values()) {
+      pc.close();
+    }
+    pcsRef.current.clear();
+    pendingIceRef.current.clear();
+  }, []);
+
+  const stopLocalCapture = useCallback(() => {
+    if (localStreamRef.current) {
+      for (const t of localStreamRef.current.getTracks()) {
+        t.stop();
+      }
+      localStreamRef.current = null;
+      setLocalStream(null);
+    }
+  }, []);
+
+  const stopScreenShare = useCallback(() => {
+    stopLocalCapture();
+    closeAllPeers();
+    setRemoteStream(null);
+    onStatsUpdate?.(null);
+    if (roomId) {
+      socket.emit('screenshare:stop', { roomId });
+    }
+  }, [stopLocalCapture, closeAllPeers, roomId, socket, onStatsUpdate]);
+
+  // Helper to configure low-latency RTP sender parameters (high bitrate + framerate preference)
+  const tuneSenderForLowLatency = useCallback(
+    async (pc: RTCPeerConnection, preset: 'motion' | 'detail') => {
+      for (const sender of pc.getSenders()) {
+        if (sender.track?.kind !== 'video') continue;
+        try {
+          const p = sender.getParameters();
+          if (!p.encodings || p.encodings.length === 0) {
+            p.encodings = [{}];
+          }
+          p.encodings[0].maxBitrate = preset === 'motion' ? 3_500_000 : 2_500_000;
+          p.degradationPreference =
+            preset === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
+          await sender.setParameters(p);
+        } catch {
+          // ignore browser-specific parameter rejections
+        }
+      }
+    },
+    []
+  );
+
+  const createOfferForViewer = useCallback(
+    async (viewerKey: string, stream: MediaStream, preset: 'motion' | 'detail') => {
+      await ensureIceServers();
+      closePeer(viewerKey);
+
+      const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+      pcsRef.current.set(viewerKey, pc);
+
+      for (const track of stream.getTracks()) {
+        pc.addTrack(track, stream);
+      }
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          socket.emit('screenshare:signal', {
+            roomId,
+            toMemberKey: viewerKey,
+            signalType: 'ice',
+            data: ev.candidate,
+          });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          closePeer(viewerKey);
+        }
+      };
+
+      await tuneSenderForLowLatency(pc, preset);
+
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit('screenshare:signal', {
+          roomId,
+          toMemberKey: viewerKey,
+          signalType: 'offer',
+          data: offer,
+        });
+      } catch {
+        // ignore negotiation failure on teardown
+      }
+    },
+    [ensureIceServers, closePeer, socket, roomId, tuneSenderForLowLatency]
+  );
+
+  const startScreenShare = useCallback(
+    async (preset: 'motion' | 'detail' = 'motion') => {
+      setShareError(null);
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        setShareError('Trình duyệt hiện tại không hỗ trợ chia sẻ màn hình (getDisplayMedia).');
+        return;
+      }
+      try {
+        await ensureIceServers();
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            frameRate: preset === 'motion' ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          } as MediaTrackConstraints,
+        });
+
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack) {
+          if ('contentHint' in videoTrack) {
+            videoTrack.contentHint = preset;
+          }
+          videoTrack.onended = () => {
+            stopScreenShare();
+          };
+        }
+
+        stopLocalCapture();
+        closeAllPeers();
+        setRemoteStream(null);
+
+        localStreamRef.current = stream;
+        setLocalStream(stream);
+
+        const hasAudio = stream.getAudioTracks().length > 0;
+        socket.emit(
+          'screenshare:start',
+          { roomId, hasAudio, preset },
+          (ack) => {
+            if (ack && !ack.ok) {
+              setShareError(ack.error ?? 'Không thể bắt đầu chia sẻ màn hình.');
+              stopLocalCapture();
+              return;
+            }
+            for (const m of members) {
+              if (m.online && m.memberKey !== myMemberKey) {
+                void createOfferForViewer(m.memberKey, stream, preset);
+              }
+            }
+          }
+        );
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          return;
+        }
+        setShareError(
+          err instanceof Error ? `Không thể chia sẻ màn hình: ${err.message}` : 'Lỗi chia sẻ màn hình.'
+        );
+      }
+    },
+    [
+      ensureIceServers,
+      stopScreenShare,
+      stopLocalCapture,
+      closeAllPeers,
+      socket,
+      roomId,
+      members,
+      myMemberKey,
+      createOfferForViewer,
+    ]
+  );
+
+  // Clean up when screenShare ends remotely
+  useEffect(() => {
+    if (!screenShare.active) {
+      stopLocalCapture();
+      closeAllPeers();
+      setRemoteStream(null);
+      onStatsUpdate?.(null);
+    } else if (screenShare.sharerKey && screenShare.sharerKey !== myMemberKey) {
+      // Request offer if late joiner or missed initial offer
+      socket.emit('screenshare:request-offer', { roomId });
+    }
+  }, [
+    screenShare.active,
+    screenShare.sharerKey,
+    myMemberKey,
+    roomId,
+    socket,
+    stopLocalCapture,
+    closeAllPeers,
+    onStatsUpdate,
+  ]);
+
+  // Handle late viewer requests & WebRTC offer/answer/ice signaling
+  useEffect(() => {
+    const onViewerJoined = ({ viewerKey }: { viewerKey: string; viewerName: string }) => {
+      const stream = localStreamRef.current;
+      if (!stream) return;
+      if (!pcsRef.current.has(viewerKey)) {
+        void createOfferForViewer(viewerKey, stream, screenShare.preset);
+      }
+    };
+
+    const onSignal = async (payload: {
+      fromMemberKey: string;
+      fromName: string;
+      signalType: 'offer' | 'answer' | 'ice';
+      data: unknown;
+    }) => {
+      const { fromMemberKey, signalType, data } = payload;
+
+      if (signalType === 'offer') {
+        await ensureIceServers();
+        closePeer(fromMemberKey);
+        const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+        pcsRef.current.set(fromMemberKey, pc);
+
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            socket.emit('screenshare:signal', {
+              roomId,
+              toMemberKey: fromMemberKey,
+              signalType: 'ice',
+              data: ev.candidate,
+            });
+          }
+        };
+
+        pc.ontrack = (ev) => {
+          // Minimize WebRTC receiver jitter buffer delay when browser supports playoutDelayHint
+          const receiver = ev.receiver as RTCRtpReceiver & { playoutDelayHint?: number };
+          if (receiver && 'playoutDelayHint' in receiver) {
+            try {
+              receiver.playoutDelayHint = 0;
+            } catch {
+              // ignore
+            }
+          }
+          const incoming = ev.streams[0] ?? new MediaStream([ev.track]);
+          setRemoteStream(incoming);
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+            closePeer(fromMemberKey);
+          }
+        };
+
+        await pc.setRemoteDescription(new RTCSessionDescription(data as RTCSessionDescriptionInit));
+        const pending = pendingIceRef.current.get(fromMemberKey) ?? [];
+        pendingIceRef.current.delete(fromMemberKey);
+        for (const cand of pending) {
+          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        }
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        socket.emit('screenshare:signal', {
+          roomId,
+          toMemberKey: fromMemberKey,
+          signalType: 'answer',
+          data: answer,
+        });
+      } else if (signalType === 'answer') {
+        const pc = pcsRef.current.get(fromMemberKey);
+        if (!pc) return;
+        await pc.setRemoteDescription(new RTCSessionDescription(data as RTCSessionDescriptionInit));
+        const pending = pendingIceRef.current.get(fromMemberKey) ?? [];
+        pendingIceRef.current.delete(fromMemberKey);
+        for (const cand of pending) {
+          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        }
+      } else if (signalType === 'ice') {
+        const pc = pcsRef.current.get(fromMemberKey);
+        const cand = data as RTCIceCandidateInit;
+        if (pc && pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        } else {
+          const list = pendingIceRef.current.get(fromMemberKey) ?? [];
+          list.push(cand);
+          pendingIceRef.current.set(fromMemberKey, list);
+        }
+      }
+    };
+
+    socket.on('screenshare:viewer-joined', onViewerJoined);
+    socket.on('screenshare:signal', onSignal);
+    return () => {
+      socket.off('screenshare:viewer-joined', onViewerJoined);
+      socket.off('screenshare:signal', onSignal);
+    };
+  }, [socket, roomId, screenShare.preset, createOfferForViewer, ensureIceServers, closePeer]);
+
+  // Poll live viewer WebRTC stats when viewing someone else's screen share
+  useEffect(() => {
+    if (!screenShare.active || isSharer || !onStatsUpdate) return;
+    let prevBytes = 0;
+    let prevTs = 0;
+
+    const timer = setInterval(async () => {
+      const pc = pcsRef.current.values().next().value as RTCPeerConnection | undefined;
+      if (!pc || pc.iceConnectionState !== 'connected') return;
+      try {
+        const stats = await pc.getStats();
+        let fps = 0;
+        let width = 0;
+        let height = 0;
+        let packetsLost = 0;
+        let jitterMs = 0;
+        let rttMs = 0;
+        let bitrateKbps = 0;
+
+        stats.forEach((report) => {
+          if (report.type === 'inbound-rtp' && report.kind === 'video') {
+            fps = Math.round(Number(report.framesPerSecond ?? 0));
+            width = Number(report.frameWidth ?? 0);
+            height = Number(report.frameHeight ?? 0);
+            packetsLost = Number(report.packetsLost ?? 0);
+            jitterMs = Number(((report.jitter ?? 0) * 1000).toFixed(1));
+            const bytes = Number(report.bytesReceived ?? 0);
+            const ts = Number(report.timestamp ?? 0);
+            if (prevTs > 0 && ts > prevTs && bytes >= prevBytes) {
+              bitrateKbps = Math.round(((bytes - prevBytes) * 8) / (ts - prevTs));
+            }
+            prevBytes = bytes;
+            prevTs = ts;
+          } else if (report.type === 'candidate-pair' && report.nominated) {
+            rttMs = Math.round(Number(report.currentRoundTripTime ?? 0) * 1000);
+          }
+        });
+
+        onStatsUpdate({ fps, bitrateKbps, width, height, rttMs, jitterMs, packetsLost });
+      } catch {
+        // ignore stats failures
+      }
+    }, 2000);
+
+    return () => clearInterval(timer);
+  }, [screenShare.active, isSharer, onStatsUpdate]);
+
+  useEffect(() => {
+    return () => {
+      stopLocalCapture();
+      closeAllPeers();
+    };
+  }, [stopLocalCapture, closeAllPeers]);
+
+  return {
+    activeStream: isSharer ? localStream : remoteStream,
+    isSharer,
+    shareError,
+    startScreenShare,
+    stopScreenShare,
+  };
+}

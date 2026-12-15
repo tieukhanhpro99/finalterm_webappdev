@@ -1,0 +1,4 @@
+{$FAUVE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy fauve:3001
+}

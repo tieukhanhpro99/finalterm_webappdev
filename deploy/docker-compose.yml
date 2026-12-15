@@ -1,0 +1,88 @@
+services:
+  fauve:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: fauve-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - fauve_data:/app/data
+    environment:
+      PORT: "3001"
+      DATA_DIR: "/app/data"
+      COOKIE_SECURE: "true"
+      PUBLIC_ORIGIN: "https://${FAUVE_DOMAIN:?Set FAUVE_DOMAIN}"
+      NEKO_MODE: "${NEKO_MODE:-single}"
+      NEKO_INTERNAL_URL: "http://neko:8080"
+      NEKO_ADMIN_PASSWORD: "${NEKO_ADMIN_PASSWORD:-fauve-admin-secret}"
+      NEKO_USER_PASSWORD: "${NEKO_USER_PASSWORD:-fauve-user-secret}"
+    depends_on:
+      - neko
+    networks:
+      - fauve_internal
+
+  neko:
+    image: ghcr.io/m1k1o/neko/chromium:3
+    container_name: fauve-neko
+    restart: unless-stopped
+    shm_size: "2gb"
+    ports:
+      - "52000:52000/udp"
+      - "52000:52000/tcp"
+    volumes:
+      - neko_profile:/home/neko/.config/chromium
+    environment:
+      NEKO_SERVER_BIND: ":8080"
+      NEKO_SERVER_PROXY: "true"
+      NEKO_DESKTOP_SCREEN: "1280x720@30"
+      NEKO_MEMBER_PROVIDER: "multiuser"
+      NEKO_MEMBER_MULTIUSER_USER_PASSWORD: "${NEKO_USER_PASSWORD:-fauve-user-secret}"
+      NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD: "${NEKO_ADMIN_PASSWORD:-fauve-admin-secret}"
+      NEKO_WEBRTC_UDPMUX: "52000"
+      NEKO_WEBRTC_TCPMUX: "52000"
+      NEKO_WEBRTC_NAT1TO1: "${ORACLE_PUBLIC_IP:?Set ORACLE_PUBLIC_IP}"
+      NEKO_WEBRTC_ICELITE: "true"
+    networks:
+      - fauve_internal
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: fauve-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      FAUVE_DOMAIN: "${FAUVE_DOMAIN:?Set FAUVE_DOMAIN}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - fauve
+    networks:
+      - fauve_internal
+
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    container_name: fauve-coturn
+    profiles: ["turn"]
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./coturn/turnserver.conf:/etc/turnserver.conf:ro
+    command: ["-c", "/etc/turnserver.conf"]
+
+networks:
+  fauve_internal:
+    driver: bridge
+
+volumes:
+  fauve_data:
+  neko_profile:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,822 @@
+@import "tailwindcss";
+
+/*
+ * Fauve Design Tokens — Apple HIG two-layer model (content + functional Liquid Glass layer).
+ * Follows the system Light / Dark appearance; no in-app appearance switch (dark-mode.md › Best practices).
+ * Text pairs verified >= 4.5:1 with .agents/skills/apple-design/scripts/contrast.mjs.
+ *
+ * Signature: "Fauve inks". Fauvism is the movement of pure, unmixed colour. Each room member is
+ * assigned one ink (see lib/ink.ts); it rings their avatar and colours their laser and strokes,
+ * so the colour on the stage always says who is pointing. Inks are never used for text.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Semantic Backgrounds */
+  --bg: #ffffff;
+  --bg-2: #f2f2f7;
+  --bg-grouped: #f2f2f7;
+  --bg-cell: #ffffff;
+  --bg-elevated: #f2f2f7;
+
+  /* Semantic Labels */
+  --label: #000000;
+  --label-2: rgba(60, 60, 67, 0.73);
+  --label-3: rgba(60, 60, 67, 0.56);
+  --label-4: rgba(60, 60, 67, 0.22);
+  --placeholder: rgba(60, 60, 67, 0.76);
+  --separator: rgba(60, 60, 67, 0.24);
+
+  /* Fills & Controls */
+  --fill: rgba(120, 120, 128, 0.2);
+  --fill-2: rgba(120, 120, 128, 0.12);
+  --switch-off: #e9e9eb;
+  --segment-selected: #ffffff;
+  --segment-track: rgba(118, 118, 128, 0.12);
+
+  /* Brand Accent (Fauve Vermilion) — primary actions & status only (branding.md › Best practices) */
+  --accent: #f97316;
+  --accent-fill: #c84600;       /* 4.85:1 with #ffffff */
+  --accent-text: #b03a00;       /* 4.81:1 on fill-2 */
+  --accent-tint: rgba(249, 115, 22, 0.14);
+
+  --green: #34c759;
+  --green-text: #14722c;        /* 4.78:1 on fill-2 */
+  --green-tint: rgba(52, 199, 89, 0.15);
+
+  --red: #ff3b30;
+  --red-fill: #d70015;          /* 4.9:1 with #ffffff */
+  --red-text: #bd1f1f;          /* 4.91:1 on fill-2 */
+  --red-tint: rgba(255, 59, 48, 0.14);
+
+  --amber: #ff9500;
+  --amber-text: #8c4f00;        /* 5.13:1 on fill-2 */
+  --amber-tint: rgba(255, 149, 0, 0.15);
+
+  --blue: #007aff;
+  --blue-text: #0062ce;         /* 4.56:1 on fill-2 */
+  --blue-tint: rgba(0, 122, 255, 0.14);
+
+  /* Fauve inks (signature). Non-text only: rings, dots, laser, strokes. */
+  --ink-vermilion: #ff5a1f;
+  --ink-cobalt: #2f6bff;
+  --ink-viridian: #12b886;
+  --ink-cadmium: #ffc21a;
+  --ink-madder: #e5337f;
+  --ink-violet: #7c4dff;
+
+  /* Liquid Glass (Functional Navigation & Floating HUD ONLY) */
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(60, 60, 67, 0.16);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06);
+
+  /* Clear Glass over the always-dark cinema stage */
+  --glass-clear-bg: rgba(20, 20, 24, 0.68);
+  --glass-clear-border: rgba(255, 255, 255, 0.18);
+
+  /*
+   * On-media tokens: controls that float over the black stage. The stage is dark in both
+   * appearances, so these values do not switch with the color scheme.
+   * Text colours below are >= 4.5:1 on #141418 (clear glass over black).
+   */
+  --media-label: #ffffff;
+  --media-label-2: rgba(235, 235, 245, 0.78);
+  --media-fill: rgba(255, 255, 255, 0.14);
+  --media-fill-hover: rgba(255, 255, 255, 0.24);
+  --media-red: #ff6961;
+  --media-green: #30d158;
+  --media-amber: #ffb340;
+  --media-blue: #64b5ff;
+  --media-red-fill: #d70015;    /* white 4.9:1 */
+  --media-blue-fill: #0062ce;   /* white 5.9:1 */
+  --media-green-fill: #146c2e;  /* white 6.4:1 */
+  --media-dim: rgba(0, 0, 0, 0.35); /* materials.md › Liquid Glass: 35% dimming layer */
+
+  --scrim: rgba(0, 0, 0, 0.4);
+
+  /* Radii & Motion (skill suggestions, tokens.md) */
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+  --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* System Typography (typography.md › Using system fonts) */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --bg-2: #1c1c1e;
+    --bg-grouped: #000000;
+    --bg-cell: #1c1c1e;
+    --bg-elevated: #2c2c2e;
+
+    --label: #ffffff;
+    --label-2: rgba(235, 235, 245, 0.68);
+    --label-3: rgba(235, 235, 245, 0.56);
+    --label-4: rgba(235, 235, 245, 0.18);
+    --placeholder: rgba(235, 235, 245, 0.64);
+    --separator: rgba(84, 84, 88, 0.58);
+
+    --fill: rgba(120, 120, 128, 0.36);
+    --fill-2: rgba(120, 120, 128, 0.24);
+    --switch-off: #39393d;
+    --segment-selected: #636366;
+    --segment-track: rgba(118, 118, 128, 0.24);
+
+    --accent: #ff9f0a;
+    --accent-fill: #c84600;       /* 4.85:1 with #ffffff */
+    --accent-text: #ff964f;       /* 5.74:1 on fill-2 */
+    --accent-tint: rgba(255, 150, 79, 0.18);
+
+    --green: #30d158;
+    --green-text: #30d158;        /* 6.13:1 on fill-2 */
+    --green-tint: rgba(48, 209, 88, 0.18);
+
+    --red: #ff453a;
+    --red-fill: #d70015;
+    --red-text: #ff736b;          /* 4.67:1 on fill-2 */
+    --red-tint: rgba(255, 69, 58, 0.18);
+
+    --amber: #ff9f0a;
+    --amber-text: #ffb340;        /* 6.95:1 on fill-2 */
+    --amber-tint: rgba(255, 159, 10, 0.18);
+
+    --blue: #0a84ff;
+    --blue-text: #47a3ff;         /* 4.69:1 on fill-2 */
+    --blue-tint: rgba(10, 132, 255, 0.18);
+
+    --glass-bg: rgba(30, 30, 34, 0.72);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+
+    --scrim: rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* Increase Contrast (liquid-glass.md › Review checklist, item 5) */
+@media (prefers-contrast: more) {
+  :root {
+    --label-2: rgba(60, 60, 67, 0.92);
+    --separator: rgba(60, 60, 67, 0.5);
+    --glass-bg: rgba(255, 255, 255, 0.96);
+    --glass-border: rgba(0, 0, 0, 0.45);
+    --glass-clear-bg: rgba(10, 10, 12, 0.92);
+    --glass-clear-border: rgba(255, 255, 255, 0.55);
+    --media-fill: rgba(255, 255, 255, 0.26);
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root {
+    --label-2: rgba(235, 235, 245, 0.9);
+    --separator: rgba(235, 235, 245, 0.45);
+    --glass-bg: rgba(18, 18, 20, 0.97);
+    --glass-border: rgba(255, 255, 255, 0.5);
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font);
+    background-color: var(--bg-grouped);
+    color: var(--label);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  ::selection {
+    background-color: var(--accent-tint);
+    color: var(--label);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
+/*
+ * Component layer. Kept inside @layer components so Tailwind utilities (lg:hidden, grid-cols-3,
+ * bg-[...], px-*) can still override a component's defaults at the call site.
+ */
+@layer components {
+  /* ---------- Two-Layer Surface Primitives ---------- */
+  /* Layer 2: Functional Liquid Glass — toolbars, floating HUD, popovers, alerts */
+  .apple-glass {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(28px) saturate(1.5);
+    backdrop-filter: blur(28px) saturate(1.5);
+    border: 0.5px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+
+  /* Clear glass exclusively over visually rich dark cinema media */
+  .apple-glass-clear {
+    background: var(--glass-clear-bg);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+    border: 0.5px solid var(--glass-clear-border);
+    color: var(--media-label);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+
+  /* Layer 1: Opaque Content Surfaces (never blurred behind body copy) */
+  .apple-card {
+    background: var(--bg-cell);
+    border: 0.5px solid var(--separator);
+    border-radius: var(--radius-lg);
+  }
+
+  .apple-list {
+    background: var(--bg-cell);
+    border: 0.5px solid var(--separator);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+
+  .apple-list-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 44px;
+    padding: 0.6875rem 1rem;
+    color: var(--label);
+  }
+
+  .apple-list-row + .apple-list-row::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 1rem;
+    right: 0;
+    height: 0.5px;
+    background: var(--separator);
+  }
+
+  /* Grouped-list section header (lists-and-tables.md) */
+  .apple-section-header {
+    padding: 0 1rem 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    color: var(--label-2);
+  }
+
+  /* ---------- Segmented Control ---------- */
+  .apple-segmented {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 10px;
+    background: var(--segment-track);
+    gap: 2px;
+  }
+
+  .apple-segmented-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 30px;
+    padding: 0 0.75rem;
+    border-radius: 8px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--label-2);
+    transition: background-color 0.2s var(--ease-apple), color 0.2s var(--ease-apple), box-shadow 0.2s var(--ease-apple);
+  }
+
+  .apple-segmented-btn:hover:not([aria-pressed="true"]):not([aria-selected="true"]) {
+    color: var(--label);
+  }
+
+  .apple-segmented-btn[aria-pressed="true"],
+  .apple-segmented-btn[aria-selected="true"] {
+    background: var(--segment-selected);
+    color: var(--label);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14), 0 1px 1px rgba(0, 0, 0, 0.06);
+  }
+
+  /* ---------- System Switch (toggles.md) ---------- */
+  .apple-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 46px;
+    height: 28px;
+    border-radius: var(--radius-pill);
+    background: var(--switch-off);
+    transition: background-color 0.22s ease-out;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .apple-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 1px 1px rgba(0, 0, 0, 0.12);
+    transition: transform 0.24s var(--ease-apple);
+  }
+
+  .apple-switch[aria-checked="true"] {
+    background: var(--green);
+  }
+
+  .apple-switch[aria-checked="true"]::after {
+    transform: translateX(18px);
+  }
+
+  .apple-switch:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* ---------- Form Fields & Buttons ---------- */
+  .apple-field {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 0.875rem;
+    border-radius: 12px;
+    border: 0.5px solid var(--separator);
+    background: var(--fill-2);
+    color: var(--label);
+    font-size: 0.9375rem;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  }
+
+  .apple-field::placeholder {
+    color: var(--placeholder);
+  }
+
+  .apple-field:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-tint);
+  }
+
+  .apple-field:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .apple-field[aria-invalid="true"] {
+    border-color: var(--red);
+    box-shadow: 0 0 0 3px var(--red-tint);
+  }
+
+  .apple-label {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--label-2);
+  }
+
+  .apple-btn-prominent {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 38px;
+    padding: 0 1rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-fill);
+    color: #ffffff;
+    font-weight: 600;
+    transition: filter 0.15s ease, transform 0.15s var(--ease-apple);
+  }
+
+  .apple-btn-prominent:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .apple-btn-prominent:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .apple-btn-prominent:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Destructive prominent style (alerts.md › Buttons: destructive style) */
+  .apple-btn-destructive {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 38px;
+    padding: 0 1rem;
+    border-radius: var(--radius-pill);
+    background: var(--red-fill);
+    color: #ffffff;
+    font-weight: 600;
+    transition: filter 0.15s ease, transform 0.15s var(--ease-apple);
+  }
+
+  .apple-btn-destructive:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .apple-btn-destructive:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .apple-btn-destructive:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .apple-btn-tinted {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 36px;
+    padding: 0 0.875rem;
+    border-radius: var(--radius-pill);
+    background: var(--fill-2);
+    color: var(--label);
+    font-weight: 600;
+    transition: background-color 0.15s ease, filter 0.15s ease;
+  }
+
+  .apple-btn-tinted:hover:not(:disabled) {
+    background-color: var(--fill);
+  }
+
+  .apple-btn-tinted:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Borderless / plain button, e.g. "Cancel" text actions */
+  .apple-btn-plain {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 36px;
+    padding: 0 0.75rem;
+    border-radius: var(--radius-pill);
+    color: var(--accent-text);
+    font-weight: 600;
+    transition: background-color 0.15s ease;
+  }
+
+  .apple-btn-plain:hover:not(:disabled) {
+    background-color: var(--fill-2);
+  }
+
+  /* Round icon-only toolbar button. Always pair with aria-label. */
+  .apple-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-pill);
+    background: var(--fill-2);
+    color: var(--label);
+    transition: background-color 0.15s ease;
+  }
+
+  .apple-icon-btn:hover:not(:disabled) {
+    background-color: var(--fill);
+  }
+
+  .apple-icon-btn[aria-pressed="true"],
+  .apple-icon-btn[aria-expanded="true"] {
+    background: var(--label);
+    color: var(--bg-cell);
+  }
+
+  .apple-icon-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* ---------- Sheets, Scrims, Alerts, Menus ---------- */
+  .apple-sheet {
+    background: var(--bg-cell);
+    border-top: 0.5px solid var(--separator);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.25);
+  }
+
+  .apple-sheet-grabber {
+    width: 36px;
+    height: 5px;
+    margin: 8px auto 4px;
+    border-radius: var(--radius-pill);
+    background: var(--label-4);
+  }
+
+  .apple-scrim {
+    position: fixed;
+    inset: 0;
+    background: var(--scrim);
+    animation: fauve-fade 0.2s ease-out;
+  }
+
+  /* Alert (alerts.md): short title, optional message, 1–3 buttons, Cancel on the leading side. */
+  .apple-alert {
+    width: min(100% - 2rem, 340px);
+    padding: 1.25rem 1.25rem 1rem;
+    border-radius: var(--radius-lg);
+    text-align: center;
+    animation: fauve-pop 0.28s var(--ease-apple);
+  }
+
+  .apple-alert-title {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--label);
+  }
+
+  .apple-alert-message {
+    margin-top: 0.375rem;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--label-2);
+  }
+
+  /* Pop-up / pull-down menu (menus.md). Items are 44px tall for touch. */
+  .apple-menu {
+    min-width: 232px;
+    padding: 6px;
+    border-radius: var(--radius-md);
+    animation: fauve-pop 0.2s var(--ease-apple);
+    transform-origin: top right;
+  }
+
+  .apple-menu-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 44px;
+    padding: 0 0.75rem;
+    border-radius: 10px;
+    font-size: 0.9375rem;
+    color: var(--label);
+    text-align: left;
+  }
+
+  .apple-menu-item:hover,
+  .apple-menu-item:focus-visible {
+    background: var(--fill-2);
+    outline: none;
+  }
+
+  .apple-menu-item[data-destructive="true"] {
+    color: var(--red-text);
+  }
+
+  .apple-menu-separator {
+    height: 0.5px;
+    margin: 4px 0.75rem;
+    background: var(--separator);
+  }
+
+  /* ---------- Presence: avatar with an ink ring (signature) ---------- */
+  .apple-avatar {
+    --ink: var(--ink-vermilion);
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--bg-elevated);
+    color: var(--label);
+    font-size: 0.75rem;
+    font-weight: 600;
+    box-shadow: 0 0 0 2px var(--ink), 0 0 0 3.5px var(--bg-cell);
+    user-select: none;
+  }
+
+  .ink-dot {
+    --ink: var(--ink-vermilion);
+    display: inline-block;
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+
+  /* Status dot for connection / live states — always paired with text or aria-label */
+  .status-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  /* ---------- On-media HUD controls (over the black stage) ---------- */
+  .hud-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    gap: 0.375rem;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: var(--radius-pill);
+    background: var(--media-fill);
+    color: var(--media-label);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .hud-btn:hover:not(:disabled) {
+    background: var(--media-fill-hover);
+  }
+
+  .hud-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .hud-btn[aria-pressed="true"] {
+    background: #ffffff;
+    color: #000000;
+  }
+
+  /* Text + icon variant */
+  .hud-btn-label {
+    padding: 0 0.875rem;
+  }
+
+  /* The single prominent action on the HUD (e.g. play, save) */
+  .hud-btn-prominent {
+    background: var(--accent-fill);
+    color: #ffffff;
+  }
+
+  .hud-btn-prominent:hover:not(:disabled) {
+    background: var(--accent-fill);
+    filter: brightness(1.1);
+  }
+
+  .hud-btn-danger {
+    color: var(--media-red);
+  }
+
+  /* ---------- Feedback ---------- */
+  .apple-spinner {
+    display: inline-block;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2.5px solid var(--fill);
+    border-top-color: var(--label-2);
+    animation: fauve-spin 0.8s linear infinite;
+  }
+
+  .apple-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-md);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+}
+
+@keyframes fauve-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fauve-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes fauve-sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes fauve-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Touch hit targets: 44×44 pt default on coarse pointers (accessibility.md › Mobility) */
+@media (pointer: coarse) {
+  .apple-hit-target,
+  .apple-icon-btn,
+  .hud-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .apple-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Accessibility overrides */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .apple-glass {
+    background: var(--bg-elevated);
+    color: var(--label);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .apple-glass-clear {
+    background: #141418;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Prevent iOS Safari involuntary auto-zoom on input focus in both portrait and landscape */
+@media (pointer: coarse), (max-width: 1024px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+/* Scrollbars follow the label tokens so they work in both appearances */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--label-4);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--label-3);
+}
