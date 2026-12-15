@@ -432,7 +432,6 @@ body:has(dialog[open]) { overflow: hidden; }
   .stage-playback[data-source=mp4] > div:first-child { min-width: 0; flex-wrap: wrap; gap: .25rem; }
   .stage-playback[data-source=mp4] > div:first-child > div { flex-basis: 100%; min-height: 23px; margin-inline: .5rem; }
   .stage-playback[data-source=mp4] button.absolute { top: 4px; }
-  .stage-playback[data-source=document] > div:first-child > div > span { display: none; }
   .stage-playback[data-source=document] > div:first-child svg:not(button svg) { display: none; }
 }
 @media (max-height: 559px) {
@@ -508,31 +507,6 @@ body:has(dialog[open]) { overflow: hidden; }
   }
 }
 
-.youtube-share, .youtube-sheet a {
-  display: inline-flex;
-  gap: .5rem;
-  align-items: center;
-  min-height: 44px;
-  font-size: .9rem;
-  font-weight: 600;
-  color: var(--accent-text);
-}
-.youtube-share { background: var(--accent-tint); padding-inline: 1rem; border-radius: 24px; }
-.stage-welcome .youtube-share { margin-top: 1rem; color: white; background: #11152ecc; border: 1px solid #ffffff55; }
-.youtube-sheet {
-  width: min(26rem, 94vw);
-  margin: auto;
-  padding: 1.5rem;
-  border-radius: 24px;
-  color: var(--label);
-  background: var(--bg-cell);
-  text-align: left;
-  font-size: 1rem;
-}
-.youtube-sheet::backdrop { background: var(--scrim); }
-.youtube-sheet h2 { font-size: 1.35rem; font-weight: 650; line-height: 44px; }
-.youtube-sheet p { margin-top: .75rem; color: var(--label-2); }
-.youtube-sheet .apple-btn-prominent { width: 100%; margin-top: 1.5rem; min-height: 48px; }
 @media (min-width: 64rem) {
   .studio-header { border-bottom: 1px solid var(--edge); background: var(--bg-cell); padding-bottom: .5rem; }
   .studio-header header .apple-icon-btn { background: var(--fill-2); }

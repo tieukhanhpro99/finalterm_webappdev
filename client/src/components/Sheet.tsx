@@ -14,9 +14,11 @@ export function Sheet({ children, titleId, descriptionId, onDismiss, className, 
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
-    return () => dialog.close();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
   }, []);
   return (
     <dialog

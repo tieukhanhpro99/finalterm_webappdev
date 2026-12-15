@@ -29,9 +29,9 @@ import { confirmDialog, promptDialog } from '../stores/dialogStore.js';
 import { inkStyle, initialsOf } from '../lib/ink.js';
 import {
   cacheRoomForOffline,
-  clearOfflineCache,
   getCachedAnnotations,
   getCachedRooms,
+  removeRoomFromOfflineCache,
   type CachedAnnotationRecord,
 } from '../lib/offlineCache.js';
 import { OfflineReviewModal } from '../components/OfflineReviewModal.js';
@@ -183,7 +183,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
       await api.deleteRoom(room.id);
       setRooms((prev) => prev.filter((r) => r.id !== room.id));
       if (session?.memberKey) {
-        void clearOfflineCache(session.memberKey);
+        void removeRoomFromOfflineCache(session.memberKey, room.id);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Không thể xóa phòng.');

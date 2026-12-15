@@ -142,6 +142,8 @@ export function NekoViewport({
   const heldKeysymsRef = useRef<Set<number>>(new Set());
   const inputQueueRef = useRef<Promise<void>>(Promise.resolve());
   const prevCanControlRef = useRef<boolean>(canControl);
+  const myNekoSessionIdRef = useRef<string | null>(null);
+  const hasNekoControlRef = useRef<boolean>(false);
 
   // Mobile touch gesture tracking
   const touchStateRef = useRef<{
@@ -268,12 +270,14 @@ export function NekoViewport({
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN || connState !== 'connected') return;
     if (canControl) {
-      ws.send(JSON.stringify({ event: 'control/take' }));
+      ws.send(JSON.stringify({ event: 'control/request' }));
+      hasNekoControlRef.current = true;
     } else {
       for (const keysym of Array.from(heldKeysymsRef.current)) {
         ws.send(JSON.stringify({ event: 'control/keyup', payload: { keysym } }));
       }
       heldKeysymsRef.current.clear();
+      hasNekoControlRef.current = false;
       ws.send(JSON.stringify({ event: 'control/release' }));
     }
   }, [canControl, connState]);
@@ -340,6 +344,8 @@ export function NekoViewport({
 
         const pendingIce: RTCIceCandidateInit[] = [];
         let remoteSet = false;
+        myNekoSessionIdRef.current = null;
+        hasNekoControlRef.current = false;
 
         ws.onopen = () => {
           setConnState('connected');
@@ -347,7 +353,8 @@ export function NekoViewport({
           setStatusMessage('Đang thiết lập kết nối WebRTC tới trình duyệt...');
           ws.send(JSON.stringify({ event: 'signal/request', payload: { video: {}, audio: {} } }));
           if (info.canControl) {
-            ws.send(JSON.stringify({ event: 'control/take' }));
+            ws.send(JSON.stringify({ event: 'control/request' }));
+            hasNekoControlRef.current = true;
           }
         };
 
@@ -364,6 +371,23 @@ export function NekoViewport({
             if (msg.event === 'system/init') {
               const ids = (msg.payload?.webrtc as { videos?: string[] } | undefined)?.videos;
               setProfiles(Boolean(ids?.includes('main') && ids.includes('mobile')));
+              if (msg.payload?.session_id) {
+                myNekoSessionIdRef.current = String(msg.payload.session_id);
+              }
+              const ctrl = msg.payload?.control as { has_host?: boolean; host_id?: string } | undefined;
+              if (ctrl && typeof ctrl.has_host === 'boolean') {
+                hasNekoControlRef.current =
+                  ctrl.has_host &&
+                  Boolean(myNekoSessionIdRef.current) &&
+                  ctrl.host_id === myNekoSessionIdRef.current;
+              }
+            }
+            if (msg.event === 'control/host' && msg.payload) {
+              const hasHost = Boolean(msg.payload.has_host);
+              const hostId = msg.payload.host_id ? String(msg.payload.host_id) : null;
+              hasNekoControlRef.current =
+                hasHost &&
+                (!myNekoSessionIdRef.current || hostId === myNekoSessionIdRef.current);
             }
             if (msg.event === 'system/init' && msg.payload?.screen_size) {
               const ss = msg.payload.screen_size as { width?: number; height?: number };
@@ -490,6 +514,8 @@ export function NekoViewport({
 
     return () => {
       cancelled = true;
+      hasNekoControlRef.current = false;
+      myNekoSessionIdRef.current = null;
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         for (const keysym of Array.from(heldKeysymsRef.current)) {
@@ -597,7 +623,10 @@ export function NekoViewport({
     setUrlInput(normalizedUrl);
     if (connState === 'connected' && wsRef.current?.readyState === WebSocket.OPEN) {
       enqueueInput(async () => {
-        sendRawWs('control/take');
+        if (!hasNekoControlRef.current) {
+          sendRawWs('control/request');
+          hasNekoControlRef.current = true;
+        }
         await sleep(50);
         await releaseModifierKeys();
         // Ctrl+L to focus Chromium's address bar
@@ -625,7 +654,10 @@ export function NekoViewport({
     }
     const normalized = text ? text.normalize('NFC') : '';
     enqueueInput(async () => {
-      sendRawWs('control/take');
+      if (!hasNekoControlRef.current) {
+        sendRawWs('control/request');
+        hasNekoControlRef.current = true;
+      }
       await sleep(40);
       await releaseModifierKeys();
       if (normalized) {
@@ -654,7 +686,10 @@ export function NekoViewport({
     };
     const { mod, key } = combos[action];
     enqueueInput(async () => {
-      sendRawWs('control/take');
+      if (!hasNekoControlRef.current) {
+        sendRawWs('control/request');
+        hasNekoControlRef.current = true;
+      }
       await sleep(40);
       await releaseModifierKeys();
       sendRawWs('control/keydown', { keysym: mod });
@@ -707,6 +742,10 @@ export function NekoViewport({
 
   const handleSurfaceKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (connState !== 'connected' || !interactive || !canControl) return;
+    if (!hasNekoControlRef.current) {
+      sendRawWs('control/request');
+      hasNekoControlRef.current = true;
+    }
     if (
       composingRef.current ||
       e.nativeEvent.isComposing ||
@@ -842,7 +881,7 @@ export function NekoViewport({
         }}
         className="relative flex flex-1 items-center justify-center overflow-hidden bg-black outline-none"
         onMouseMove={(e) => {
-          if (connState !== 'connected' || !interactive || !canControl) return;
+          if (connState !== 'connected' || !interactive || !canControl || !hasNekoControlRef.current) return;
           if (Date.now() - lastTouchTsRef.current < 700) return;
           const now = performance.now();
           if (now - lastMoveTsRef.current < 16) return;
@@ -857,6 +896,10 @@ export function NekoViewport({
             imeInputRef.current.focus({ preventScroll: true });
           } else {
             e.currentTarget.focus();
+          }
+          if (!hasNekoControlRef.current) {
+            sendRawWs('control/request');
+            hasNekoControlRef.current = true;
           }
           const pt = mapPointerToScreen(e.clientX, e.clientY);
           if (pt) sendControlEvent('control/move', pt);
@@ -877,6 +920,10 @@ export function NekoViewport({
         onWheel={(e) => {
           if (connState !== 'connected' || !interactive || !canControl) return;
           if (e.cancelable) e.preventDefault();
+          if (!hasNekoControlRef.current) {
+            sendRawWs('control/request');
+            hasNekoControlRef.current = true;
+          }
           const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
           wheelAccumXRef.current += e.deltaX * scale;
           wheelAccumYRef.current += e.deltaY * scale;
@@ -901,6 +948,10 @@ export function NekoViewport({
           touchScrollAccumYRef.current = 0;
           if (connState !== 'connected' || !interactive || !canControl) return;
           if (e.touches.length !== 1) return;
+          if (!hasNekoControlRef.current) {
+            sendRawWs('control/request');
+            hasNekoControlRef.current = true;
+          }
           const t = e.touches[0];
           touchStateRef.current = {
             startX: t.clientX,
@@ -952,7 +1003,10 @@ export function NekoViewport({
             const pt = touch ? mapPointerToScreen(touch.clientX, touch.clientY) : null;
             enqueueInput(async () => {
               if (!interactive) return;
-              sendRawWs('control/take');
+              if (!hasNekoControlRef.current) {
+                sendRawWs('control/request');
+                hasNekoControlRef.current = true;
+              }
               if (pt) sendRawWs('control/move', pt);
               await sleep(18);
               sendRawWs('control/buttondown', { code: 1 });

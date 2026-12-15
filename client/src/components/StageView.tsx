@@ -1,4 +1,3 @@
-import { YouTubeShare } from './YouTubeShare.js';
 import type { Quality } from '../lib/streamQuality.js';
 import { RoomFileInput } from './RoomFileInput.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -85,7 +84,7 @@ interface Props {
   screenShare: ScreenShareState;
   screenStream: MediaStream | null;
   isScreenSharer: boolean;
-  onStartScreenShare: (preset: 'motion' | 'detail', preferTab?: boolean) => Promise<void>;
+  onStartScreenShare: (preset: 'motion' | 'detail') => Promise<void>;
   onStopScreenShare: () => void;
   onSetStageMode: (mode: StageMode) => void;
   onSetDrawTool: (tool: DrawTool) => void;
@@ -829,16 +828,12 @@ export function StageView({
       </span>
     );
 
-  const youtubeShare = canControl && !inAnyFullscreen && (
-    <YouTubeShare url={inlineUrl} onShare={() => void onStartScreenShare('motion', true)} />
-  );
-
   return (
     <div
       ref={wrapperRef}
       className={
         iosCinemaMode
-          ? 'fixed inset-0 z-50 flex h-dvh w-dvw flex-col bg-black'
+          ? 'fixed inset-0 z-[70] flex h-dvh w-dvw flex-col bg-black'
           : inAnyFullscreen
             ? 'relative flex h-full w-full flex-col bg-black'
             : 'stage-shell apple-card relative flex h-full w-full flex-col overflow-hidden'
@@ -872,7 +867,6 @@ export function StageView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--label-2)]">
-                {activeKind === 'browser' && youtubeShare}
                 {(activeKind === 'mp4' || activeKind === 'document') && !localPreview && canDraw && !localDetached && (
                   <button
                     type="button"
@@ -1076,7 +1070,6 @@ export function StageView({
                   )}
                 </div>
               )}
-              {youtubeShare}
             </div>
           </div>
         )}

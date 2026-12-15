@@ -73,6 +73,16 @@ export class DockerNekoOrchestrator {
     private readonly paths: FauveStoragePaths
   ) {}
 
+  private cleanProfileLocks(profileDir: string): void {
+    for (const file of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+      try {
+        fs.rmSync(path.join(profileDir, file), { force: true });
+      } catch {
+        // ignore missing or locked files
+      }
+    }
+  }
+
   getContainerForRoom(roomId: string): ManagedNekoContainer | null {
     return this.byRoom.get(roomId) ?? null;
   }
@@ -121,10 +131,24 @@ export class DockerNekoOrchestrator {
     }
 
     const containerName = `fauve-neko-${roomId.slice(0, 8)}`;
-    const hostProfileBind = `${this.config.hostProfilesDir.replace(/\/$/, '')}/${diskKey}:/home/neko/.config/chromium`;
+    const isBrave = this.config.nekoImage.toLowerCase().includes('brave');
+    const hostProfileBind = `${this.config.hostProfilesDir.replace(/\/$/, '')}/${diskKey}:${
+      isBrave ? '/home/neko/.config/brave' : '/home/neko/.config/chromium'
+    }`;
     const binds = [hostProfileBind];
     if (this.config.hostChromiumConfPath) {
-      binds.push(`${this.config.hostChromiumConfPath}:/etc/neko/supervisord/chromium.conf:ro`);
+      binds.push(
+        `${this.config.hostChromiumConfPath}:${
+          isBrave ? '/etc/neko/supervisord/brave.conf:ro' : '/etc/neko/supervisord/chromium.conf:ro'
+        }`
+      );
+    }
+    if (this.config.hostBrowserPoliciesPath) {
+      binds.push(
+        `${this.config.hostBrowserPoliciesPath}:${
+          isBrave ? '/etc/brave/policies/managed/policies.json:ro' : '/etc/chromium/policies/managed/policies.json:ro'
+        }`
+      );
     }
 
     // Remove any leftover container with the same name
@@ -133,6 +157,8 @@ export class DockerNekoOrchestrator {
       method: 'DELETE',
       path: `/containers/${encodeURIComponent(containerName)}?force=true`,
     }).catch(() => {});
+
+    this.cleanProfileLocks(localProfileDir);
 
     const createRes = await dockerRequest<{ Id?: string; message?: string }>({
       socketPath: this.config.dockerSocketPath,
@@ -256,6 +282,8 @@ export class DockerNekoOrchestrator {
         method: 'DELETE',
         path: `/containers/${encodeURIComponent(existing.containerId)}?force=true`,
       }).catch(() => {});
+
+      this.cleanProfileLocks(path.join(this.paths.profilesDir, existing.diskKey));
     }
   }
 

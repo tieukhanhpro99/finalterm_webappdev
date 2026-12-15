@@ -26,6 +26,7 @@ export interface ServerConfig {
   dockerNetwork: string;
   hostProfilesDir: string;
   hostChromiumConfPath: string;
+  hostBrowserPoliciesPath: string;
   publicOrigin: string;
   clientDistDir: string;
   turnUrls: string[];
@@ -71,7 +72,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     nekoUserPassword:
       overrides.nekoUserPassword ?? process.env.NEKO_USER_PASSWORD ?? 'fauve-user',
     nekoImage:
-      overrides.nekoImage ?? process.env.NEKO_IMAGE ?? 'ghcr.io/m1k1o/neko/chromium:3',
+      overrides.nekoImage ?? process.env.NEKO_IMAGE ?? 'ghcr.io/m1k1o/neko/brave:3',
     nekoPublicIp:
       overrides.nekoPublicIp ?? process.env.ORACLE_PUBLIC_IP ?? '127.0.0.1',
     nekoPortStart: Number(overrides.nekoPortStart ?? process.env.NEKO_PORT_START ?? 52000),
@@ -91,6 +92,8 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       path.join(dataDir, 'profiles'),
     hostChromiumConfPath:
       overrides.hostChromiumConfPath ?? process.env.HOST_CHROMIUM_CONF ?? '',
+    hostBrowserPoliciesPath:
+      overrides.hostBrowserPoliciesPath ?? process.env.HOST_BROWSER_POLICIES ?? '',
     publicOrigin:
       overrides.publicOrigin ?? process.env.PUBLIC_ORIGIN ?? 'http://localhost:5173',
     clientDistDir:

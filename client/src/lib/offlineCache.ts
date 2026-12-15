@@ -223,6 +223,31 @@ export async function getCachedAnnotations(
   }
 }
 
+export async function removeRoomFromOfflineCache(
+  ownerKey: string,
+  roomId: string
+): Promise<void> {
+  if (!ownerKey || !roomId) return;
+  try {
+    if (typeof indexedDB === 'undefined') return;
+    const db = await openDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(['rooms', 'annotations'], 'readwrite');
+      tx.objectStore('rooms').delete(makeOfflineCacheKey(ownerKey, roomId));
+      const annStore = tx.objectStore('annotations');
+      const aReq = annStore.index('by_owner_room').getAllKeys([ownerKey, roomId]);
+      aReq.onsuccess = () => {
+        for (const key of aReq.result) annStore.delete(key);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {
+    // ignore cleanup failures
+  }
+}
+
 export async function clearOfflineCache(ownerKey?: string): Promise<void> {
   try {
     if (typeof indexedDB !== 'undefined') {

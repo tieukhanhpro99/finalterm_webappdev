@@ -312,6 +312,7 @@ export function RoomDrawer({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const panelRef = useRef<HTMLElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const chatInputRef = useRef<HTMLTextAreaElement>(null);
   const followChat = useRef(true);
   const [newMessages, setNewMessages] = useState(false);
   const [sendError, setSendError] = useState('');
@@ -341,6 +342,15 @@ export function RoomDrawer({
     if (followChat.current || lastMessage?.authorKey === currentMemberKey) jumpToLatest();
     else setNewMessages(true);
   }, [lastMessage?.id, lastMessage?.authorKey, currentMemberKey, tab]);
+
+  useEffect(() => {
+    if (tab !== 'chat') return;
+    const el = chatInputRef.current;
+    if (!el) return;
+    if (typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 116)}px`;
+  }, [chatDraft, tab]);
 
   useEffect(() => {
     if (!open) return;
@@ -1165,6 +1175,7 @@ export function RoomDrawer({
               )}
               <form onSubmit={handleChatSubmit} className="chat-composer">
                 <textarea
+                  ref={chatInputRef}
                   rows={1}
                   aria-label={t('messagesLabel')}
                   value={chatDraft}
