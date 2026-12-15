@@ -18,6 +18,8 @@
   "BookmarkBarEnabled": false,
   "PasswordManagerEnabled": false,
   "CommandLineFlagSecurityWarningsEnabled": false,
+  "BlockThirdPartyCookies": false,
+  "HttpsOnlyMode": "disallowed",
   "BraveRewardsDisabled": true,
   "BraveWalletDisabled": true,
   "BraveVPNDisabled": true,

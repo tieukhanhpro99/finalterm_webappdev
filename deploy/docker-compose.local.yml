@@ -1,0 +1,60 @@
+services:
+  fauve:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: fauve-app
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - fauve_local_data:/app/data
+    environment:
+      PORT: "3001"
+      DATA_DIR: "/app/data"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-http://localhost:3001}"
+      NEKO_MODE: "single"
+      NEKO_INTERNAL_URL: "http://neko:8080"
+      NEKO_ADMIN_PASSWORD: "${NEKO_ADMIN_PASSWORD:-fauve-admin-secret}"
+      NEKO_USER_PASSWORD: "${NEKO_USER_PASSWORD:-fauve-user-secret}"
+    depends_on:
+      - neko
+    networks:
+      - fauve_local
+
+  neko:
+    image: ghcr.io/m1k1o/neko/brave:3
+    container_name: fauve-neko
+    restart: unless-stopped
+    shm_size: "2gb"
+    ports:
+      - "52000:52000/udp"
+      - "52000:52000/tcp"
+    volumes:
+      - neko_local_profile:/home/neko/.config/brave
+      - ./neko/brave.conf:/etc/neko/supervisord/brave.conf:ro
+      - ./neko/policies.json:/etc/brave/policies/managed/policies.json:ro
+    environment:
+      NEKO_SERVER_BIND: ":8080"
+      NEKO_SERVER_PROXY: "true"
+      NEKO_DESKTOP_SCREEN: "1280x720@30"
+      NEKO_CAPTURE_VIDEO_CODEC: "vp8"
+      NEKO_CAPTURE_VIDEO_PIPELINES: '{"main":{"fps":"25","show_pointer":true,"gst_encoder":"vp8enc","gst_params":{"target-bitrate":"round(2000000)","cpu-used":"5","end-usage":"cbr","threads":"4","deadline":"1","keyframe-max-dist":"25","buffer-size":"500","buffer-initial-size":"150","buffer-optimal-size":"250"}},"mobile":{"fps":"15","show_pointer":true,"gst_encoder":"vp8enc","gst_params":{"target-bitrate":"round(550000)","cpu-used":"5","end-usage":"cbr","threads":"2","deadline":"1","keyframe-max-dist":"15","buffer-size":"500","buffer-initial-size":"150","buffer-optimal-size":"250"},"width":"768","height":"432"}}'
+      NEKO_MEMBER_PROVIDER: "multiuser"
+      NEKO_MEMBER_MULTIUSER_USER_PASSWORD: "${NEKO_USER_PASSWORD:-fauve-user-secret}"
+      NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD: "${NEKO_ADMIN_PASSWORD:-fauve-admin-secret}"
+      NEKO_WEBRTC_UDPMUX: "52000"
+      NEKO_WEBRTC_TCPMUX: "52000"
+      NEKO_WEBRTC_NAT1TO1: "${PUBLIC_IP:-127.0.0.1}"
+      NEKO_WEBRTC_ICELITE: "true"
+    networks:
+      - fauve_local
+
+networks:
+  fauve_local:
+    driver: bridge
+
+volumes:
+  fauve_local_data:
+  neko_local_profile:

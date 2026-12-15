@@ -1,6 +1,6 @@
 services:
   neko:
-    image: ghcr.io/m1k1o/neko/chromium:3
+    image: ghcr.io/m1k1o/neko/brave:3
     container_name: fauve-neko-verify
     restart: unless-stopped
     shm_size: "2gb"
@@ -8,7 +8,9 @@ services:
       - "127.0.0.1:8080:8080"
       - "52000:52000/udp"
     volumes:
-      - neko_verify_profile:/home/neko/.config/chromium
+      - neko_verify_profile:/home/neko/.config/brave
+      - ./neko/brave.conf:/etc/neko/supervisord/brave.conf:ro
+      - ./neko/policies.json:/etc/brave/policies/managed/policies.json:ro
     environment:
       NEKO_SERVER_BIND: ":8080"
       NEKO_SERVER_PROXY: "true"
