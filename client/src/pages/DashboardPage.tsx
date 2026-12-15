@@ -196,7 +196,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
         className="sticky top-0 z-30 px-4 pt-3 sm:px-6"
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
       >
-        <header className="apple-glass mx-auto flex max-w-5xl items-center justify-between gap-3 rounded-[20px] px-3.5 py-2">
+        <header className="apple-glass mx-auto flex w-full items-center justify-between gap-3 rounded-[20px] px-3.5 py-2">
           <FauveBrand />
           <div className="flex shrink-0 items-center gap-2">
             {!isOnline && (
@@ -291,7 +291,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
       </div>
 
       {/* Layer 1: Opaque Content Layer */}
-      <main className="mx-auto max-w-5xl space-y-7 px-4 pt-6 sm:px-6">
+      <main className="mx-auto w-full space-y-7 px-4 pt-6 sm:px-6">
         {/* Room library greeting */}
         <div className="library-welcome">
           <div className="min-w-0">
@@ -411,7 +411,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
               </p>
             </div>
           ) : (
-            <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {rooms.map((r) => {
                 const ownsRoom = session?.role === 'host' && session.userId === r.hostUserId;
                 return (

@@ -445,3 +445,65 @@ body:has(dialog[open]) { overflow: hidden; }
 @media (max-width: 640px) {
   .cinema-bar { border-radius: 22px; }
 }
+
+/* Only the restore glyph stays over the picture. Keep its touch area at 44px. */
+.hud-restore {
+  position: absolute;
+  z-index: 35;
+  top: env(safe-area-inset-top, 0px);
+  right: env(safe-area-inset-right, 0px);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  touch-action: manipulation;
+}
+.hud-restore span {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #ffffff52;
+  border-radius: 50%;
+  background: #090b16aa;
+  color: white;
+}
+.hud-restore:is(:hover,:focus-visible) span { background: #090b16; }
+@media (orientation: landscape) and (max-height: 540px) {
+  .cinema-bar {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 0 .2rem;
+    gap: 0;
+  }
+  .cinema-bar .hud-btn { flex-shrink: 0; font-size: .75rem; padding-inline: .5rem; }
+  .cinema-shelf { width: fit-content; max-width: 100%; container-type: normal; }
+  .cinema-shelf .drawing-tools { padding: .15rem; }
+  .cinema-shelf .tool-choices button span { display: none; }
+}
+.stream-quality {
+  min-height: 44px;
+  max-width: 10rem;
+  border-radius: 22px;
+  padding-inline: .65rem;
+  background: var(--bg-2);
+  font-size: .875rem;
+  font-weight: 550;
+}
+@container (max-width: 475px) {
+  .stage-playback:has(.stream-quality) > div:first-child { display: none; }
+  .stage-playback:has(.stream-quality) > div:last-child { flex: 1; justify-content: space-between; }
+}
+@media (orientation: landscape) and (max-height: 540px) and (max-width: 750px) {
+  .cinema-bar .cinema-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

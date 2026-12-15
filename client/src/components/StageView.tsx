@@ -1,3 +1,4 @@
+import type { Quality } from '../lib/streamQuality.js';
 import { RoomFileInput } from './RoomFileInput.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -204,7 +205,7 @@ export function StageView({
   onDriftUpdate,
   onNekoStatsUpdate,
 }: Props) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -215,6 +216,8 @@ export function StageView({
   const [mediaDim, setMediaDim] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
+  const [quality, setQuality] = useState<Quality>('auto');
+  const [lightStream, setLightStream] = useState<boolean | null>(null);
   const [volume, setVolume] = useState(0.85);
   const [muted, setMuted] = useState(false);
   const [screenAutoplayMuted, setScreenAutoplayMuted] = useState(false);
@@ -1074,6 +1077,8 @@ export function StageView({
         {activeKind === 'browser' && (
           <NekoViewport
             ref={nekoRef}
+            quality={quality}
+            onQuality={setLightStream}
             roomId={roomId}
             isHost={isHost}
             canControl={canControl}
@@ -1369,7 +1374,7 @@ export function StageView({
         )}
 
         {/* Floating Active Annotation Thread Card (Layer 2 Liquid Glass Popover) */}
-        {selectedStageAnn && !saveOpen && (
+        {selectedStageAnn && !saveOpen && !(inAnyFullscreen && hudCollapsed) && (
           <div className="note-thread apple-glass pointer-events-auto absolute bottom-16 left-3 z-[28] w-72 max-w-[calc(100%-1.5rem)] rounded-[18px] p-3.5 text-xs">
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1497,46 +1502,14 @@ export function StageView({
         {inAnyFullscreen && (
           <>
             {hudCollapsed ? (
-              <div
-                style={{
-                  top: 'max(0.75rem, env(safe-area-inset-top))',
-                  right: 'max(0.75rem, env(safe-area-inset-right))',
-                }}
-                className="apple-glass-clear absolute z-30 flex items-center gap-1 rounded-full p-1"
+              <button
+                type="button"
+                className="hud-restore"
+                onClick={() => setHudCollapsed(false)}
+                aria-label={lang === 'vi' ? 'Mở bảng điều khiển' : 'Show controls'}
               >
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSetStageMode(stageMode === 'control' ? 'annotate' : 'control')
-                  }
-                  aria-label="Chuyển Điều khiển / Chú thích"
-                  aria-pressed={stageMode === 'annotate'}
-                  className="hud-btn hud-btn-label text-[11px]"
-                >
-                  {stageMode === 'annotate' ? (
-                    <Pencil className="h-4 w-4" />
-                  ) : (
-                    <MousePointer2 className="h-4 w-4" />
-                  )}
-                  <span>{stageMode === 'annotate' ? t('annotateMode') : t('controlMode')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHudCollapsed(false)}
-                  aria-label="Mở bảng điều khiển"
-                  className="hud-btn"
-                >
-                  <SlidersHorizontal className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void toggleFullscreen()}
-                  aria-label="Thoát toàn màn hình"
-                  className="hud-btn"
-                >
-                  <Minimize2 className="h-4 w-4" />
-                </button>
-              </div>
+                <span><SlidersHorizontal size={15} aria-hidden="true" /></span>
+              </button>
             ) : (
               <>
                 {/* Top Floating Fullscreen Bar */}
@@ -1556,7 +1529,7 @@ export function StageView({
                         onClick={() => onSetStageMode('control')}
                         className="hud-btn hud-btn-label text-[11px]"
                       >
-                        <MousePointer2 className="h-4 w-4" /> {t('controlMode')}
+                        <MousePointer2 className="h-4 w-4" /> <span className="cinema-label">{t('controlMode')}</span>
                       </button>
                       <button
                         type="button"
@@ -1564,7 +1537,7 @@ export function StageView({
                         onClick={() => onSetStageMode('annotate')}
                         className="hud-btn hud-btn-label text-[11px]"
                       >
-                        <Pencil className="h-4 w-4" /> {t('annotateMode')}
+                        <Pencil className="h-4 w-4" /> <span className="cinema-label">{t('annotateMode')}</span>
                       </button>
                     </div>
 
@@ -1584,7 +1557,7 @@ export function StageView({
                           aria-label="Mở tab mới"
                           className="hud-btn hud-btn-label text-[11px]"
                         >
-                          <Plus className="h-4 w-4" /> Tab
+                          <Plus className="h-4 w-4" /> <span className="cinema-label">Tab</span>
                         </button>
                         <button
                           type="button"
@@ -1611,7 +1584,7 @@ export function StageView({
                           }}
                           className="hud-btn hud-btn-label text-[11px]"
                         >
-                          <Globe className="h-4 w-4" /> URL
+                          <Globe className="h-4 w-4" /> <span className="cinema-label">URL</span>
                         </button>
                         <button
                           type="button"
@@ -1622,7 +1595,7 @@ export function StageView({
                           }}
                           className="hud-btn hud-btn-label text-[11px]"
                         >
-                          <Keyboard className="h-4 w-4" /> Phím
+                          <Keyboard className="h-4 w-4" /> <span className="cinema-label">Phím</span>
                         </button>
                       </>
                     )}
@@ -1665,8 +1638,12 @@ export function StageView({
 
                     <button
                       type="button"
-                      onClick={() => setHudCollapsed(true)}
-                      aria-label="Ẩn thanh công cụ"
+                      onClick={() => {
+                        setFloatingUrlOpen(false);
+                        setMobileKbOpen(false);
+                        setHudCollapsed(true);
+                      }}
+                      aria-label={lang === 'vi' ? 'Ẩn thanh công cụ' : 'Hide controls'}
                       className="hud-btn"
                     >
                       <EyeOff className="h-4 w-4" />
@@ -1677,7 +1654,7 @@ export function StageView({
                       onClick={() => void toggleFullscreen()}
                       className="hud-btn hud-btn-label hud-btn-danger text-[11px]"
                     >
-                      <Minimize2 className="h-4 w-4" /> {t('exitFullscreenBtn')}
+                      <Minimize2 className="h-4 w-4" /> <span className="cinema-label">{t('exitFullscreenBtn')}</span>
                     </button>
                   </div>
 
@@ -1987,6 +1964,15 @@ export function StageView({
 
           {/* Volume, Mute & Fullscreen */}
           <div className="flex items-center gap-2">
+            {activeKind === 'browser' && lightStream !== null && (
+              <select aria-label={lang === 'vi' ? 'Chất lượng video' : 'Video quality'}
+                className="stream-quality" value={quality}
+                onChange={(e) => setQuality(e.target.value as Quality)}>
+                <option value="auto">{lang === 'vi' ? 'Tự động' : 'Auto'} · {lightStream ? '432p' : '720p'}</option>
+                <option value="mobile">{lang === 'vi' ? 'Mạng yếu' : 'Data saver'} · 432p</option>
+                <option value="main">HD · 720p</option>
+              </select>
+            )}
             {['browser', 'mp4', 'screenshare'].includes(activeKind) && (
               <>
                 <button

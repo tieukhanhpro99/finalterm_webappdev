@@ -1,3 +1,4 @@
+import { preferLowDelay } from '../lib/streamQuality.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomMember, ScreenShareState, WebRtcStatsSnapshot } from '@fauve/shared';
 import { api } from '../lib/api.js';
@@ -96,7 +97,7 @@ export function useScreenShare(params: {
           }
           p.encodings[0].maxBitrate = preset === 'motion' ? 3_500_000 : 2_500_000;
           p.degradationPreference =
-            preset === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
+            preset === 'motion' ? 'balanced' : 'maintain-resolution';
           await sender.setParameters(p);
         } catch {
           // ignore browser-specific parameter rejections
@@ -289,15 +290,7 @@ export function useScreenShare(params: {
         };
 
         pc.ontrack = (ev) => {
-          // Minimize WebRTC receiver jitter buffer delay when browser supports playoutDelayHint
-          const receiver = ev.receiver as RTCRtpReceiver & { playoutDelayHint?: number };
-          if (receiver && 'playoutDelayHint' in receiver) {
-            try {
-              receiver.playoutDelayHint = 0;
-            } catch {
-              // ignore
-            }
-          }
+          preferLowDelay(ev.receiver);
           const incoming = ev.streams[0] ?? new MediaStream([ev.track]);
           setRemoteStream(incoming);
         };
@@ -360,7 +353,7 @@ export function useScreenShare(params: {
 
     const timer = setInterval(async () => {
       const pc = pcsRef.current.values().next().value as RTCPeerConnection | undefined;
-      if (!pc || pc.iceConnectionState !== 'connected') return;
+      if (!pc || !['connected', 'completed'].includes(pc.iceConnectionState)) return;
       try {
         const stats = await pc.getStats();
         let fps = 0;

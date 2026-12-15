@@ -1,3 +1,4 @@
+import { nextQuality, preferLowDelay, type Quality } from '../lib/streamQuality.js';
 import { useT } from '../i18n/translations.js';
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
@@ -30,6 +31,8 @@ export interface NekoViewportHandle {
 
 interface Props {
   ref?: React.Ref<NekoViewportHandle>;
+  quality: Quality;
+  onQuality: (value: boolean | null) => void;
   roomId: string;
   isHost: boolean;
   canControl: boolean;
@@ -103,6 +106,8 @@ function isPrintableAsciiKey(e: React.KeyboardEvent<HTMLElement>): boolean {
 
 export function NekoViewport({
   ref,
+  quality,
+  onQuality,
   roomId,
   isHost,
   canControl,
@@ -120,6 +125,9 @@ export function NekoViewport({
   onStopSession,
   onStatsUpdate,
 }: Props) {
+  const [profiles, setProfiles] = useState(false);
+  const [automaticLight, setAutomaticLight] = useState(false);
+  const light = quality === 'auto' ? automaticLight : quality === 'mobile';
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const imeInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -175,21 +183,37 @@ export function NekoViewport({
     el.muted = effectiveMuted;
   }, [volume, muted, autoplayMuted]);
 
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!profiles || iceState !== 'connected' || ws?.readyState !== WebSocket.OPEN) {
+      onQuality(null);
+      return;
+    }
+    ws.send(JSON.stringify({
+      event: 'signal/video',
+      payload: { selector: { type: 'exact', id: light ? 'mobile' : 'main' }, auto: false },
+    }));
+    onQuality(light);
+  }, [profiles, iceState, light, onQuality]);
+
   // Poll live WebRTC stats every 2s for telemetry / Slide 7 benchmark
   useEffect(() => {
     if (!onStatsUpdate) return;
+    let windowState = { light: false, bad: 0, good: 0 };
+    let previous: { lost: number; received: number } | undefined;
     let prevBytes = 0;
     let prevTs = 0;
 
     const timer = setInterval(async () => {
       const pc = pcRef.current;
-      if (!pc || pc.iceConnectionState !== 'connected') return;
+      if (!pc || !['connected', 'completed'].includes(pc.iceConnectionState)) return;
       try {
         const stats = await pc.getStats();
         let fps = 0;
         let width = 0;
         let height = 0;
         let packetsLost = 0;
+        let received = 0;
         let jitterMs = 0;
         let rttMs = 0;
         let bitrateKbps = 0;
@@ -199,6 +223,7 @@ export function NekoViewport({
             fps = Math.round(Number(report.framesPerSecond ?? 0));
             width = Number(report.frameWidth ?? 0);
             height = Number(report.frameHeight ?? 0);
+            received = Number(report.packetsReceived ?? 0);
             packetsLost = Number(report.packetsLost ?? 0);
             jitterMs = Number(((report.jitter ?? 0) * 1000).toFixed(1));
             const bytes = Number(report.bytesReceived ?? 0);
@@ -213,6 +238,13 @@ export function NekoViewport({
           }
         });
 
+        if (pc !== pcRef.current) return;
+        if (previous && received > previous.received) {
+          const lost = Math.max(0, packetsLost - previous.lost);
+          windowState = nextQuality(windowState, lost / (lost + received - previous.received), jitterMs, rttMs);
+          setAutomaticLight(windowState.light);
+        }
+        previous = { lost: packetsLost, received };
         onStatsUpdate({ fps, bitrateKbps, width, height, rttMs, jitterMs, packetsLost });
       } catch {
         // ignore getStats errors
@@ -220,7 +252,7 @@ export function NekoViewport({
     }, 2000);
 
     return () => clearInterval(timer);
-  }, [onStatsUpdate]);
+  }, [onStatsUpdate, reconnectNonce]);
 
   // Claim or release Neko host control whenever Fauve canControl changes while connected
   useEffect(() => {
@@ -329,6 +361,10 @@ export function NekoViewport({
               return;
             }
 
+            if (msg.event === 'system/init') {
+              const ids = (msg.payload?.webrtc as { videos?: string[] } | undefined)?.videos;
+              setProfiles(Boolean(ids?.includes('main') && ids.includes('mobile')));
+            }
             if (msg.event === 'system/init' && msg.payload?.screen_size) {
               const ss = msg.payload.screen_size as { width?: number; height?: number };
               if (ss.width && ss.height) {
@@ -362,11 +398,12 @@ export function NekoViewport({
               };
 
               pc.ontrack = (trackEv) => {
+                preferLowDelay(trackEv.receiver);
                 const videoEl = videoRef.current;
                 if (!videoEl) return;
                 const stream = trackEv.streams[0];
                 if (stream) {
-                  videoEl.srcObject = stream;
+                  if (videoEl.srcObject !== stream) videoEl.srcObject = stream;
                 } else {
                   const mediaStream = (videoEl.srcObject as MediaStream | null) ?? new MediaStream();
                   mediaStream.addTrack(trackEv.track);
@@ -447,6 +484,8 @@ export function NekoViewport({
       }
     };
 
+    setProfiles(false);
+    setAutomaticLight(false);
     void connectNeko();
 
     return () => {
@@ -995,13 +1034,7 @@ export function NekoViewport({
               ref={videoRef}
               autoPlay
               playsInline
-              onLoadedMetadata={(e) => {
-                const v = e.currentTarget;
-                if (v.videoWidth > 0 && v.videoHeight > 0) {
-                  setScreenSize({ width: v.videoWidth, height: v.videoHeight });
-                  onMediaDimensions(v.videoWidth, v.videoHeight);
-                }
-              }}
+              // Pointer coordinates use the remote desktop size, even on a downscaled stream.
               className="h-full w-full object-contain"
             />
 

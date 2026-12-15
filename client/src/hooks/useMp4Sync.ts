@@ -4,6 +4,11 @@ import { getSimulatedClockSkewMs } from './useClockSync.js';
 
 export const AUTO_DRIFT_THRESHOLD_SEC = 0.35;
 
+export function shouldSeek(drift: number, command: boolean, ready: boolean, sinceSeekMs: number) {
+  if (command) return Math.abs(drift) > 0.015;
+  return ready && sinceSeekMs >= 2000 && Math.abs(drift) > AUTO_DRIFT_THRESHOLD_SEC;
+}
+
 export function computeExpectedPlaybackPosition(
   playback: PlaybackState,
   clockOffsetMs: number,
@@ -41,6 +46,8 @@ export function useMp4Sync(params: {
     computeExpectedPlaybackPosition(playback, clockOffsetMs)
   );
   const lastStateVersionRef = useRef<number>(0);
+  const lastSeek = useRef(-Infinity);
+  const previousCommand = useRef({ version: -1, broadcast: -1, catchUp: -1 });
   const prevDetachedRef = useRef<boolean>(detached);
 
   const applyPlaybackNow = useCallback(
@@ -58,11 +65,14 @@ export function useMp4Sync(params: {
       const currentDrift = video.currentTime - targetSec;
       setDriftMs(Math.round(currentDrift * 1000));
 
-      if (immediate || Math.abs(currentDrift) > AUTO_DRIFT_THRESHOLD_SEC) {
+      // A seek can fire canplay again. Let a slow device finish buffering before correcting drift.
+      const ready = !video.seeking && video.readyState >= 3;
+      if (shouldSeek(currentDrift, immediate, ready, performance.now() - lastSeek.current)) {
         if (
           Number.isFinite(targetSec) &&
           (!video.duration || targetSec <= video.duration)
         ) {
+          lastSeek.current = performance.now();
           video.currentTime = targetSec;
         }
       }
@@ -91,7 +101,11 @@ export function useMp4Sync(params: {
     if (!active) return;
     const caughtUp = prevDetachedRef.current && !detached;
     prevDetachedRef.current = detached;
-    void applyPlaybackNow(lastBroadcastImmediate > 0 || caughtUp || catchUpSeq > 0);
+    const previous = previousCommand.current;
+    const changed = previous.version !== playback.stateVersion ||
+      previous.broadcast !== lastBroadcastImmediate || previous.catchUp !== catchUpSeq;
+    previousCommand.current = { version: playback.stateVersion, broadcast: lastBroadcastImmediate, catchUp: catchUpSeq };
+    void applyPlaybackNow(changed || caughtUp);
   }, [active, playback, lastBroadcastImmediate, detached, catchUpSeq, applyPlaybackNow]);
 
   // Periodic drift monitor (every 1s) + liveTargetSec estimator while detached
@@ -111,7 +125,7 @@ export function useMp4Sync(params: {
   }, [applyPlaybackNow]);
 
   const handleRecoveredFromWaiting = useCallback(() => {
-    void applyPlaybackNow(true);
+    void applyPlaybackNow(false);
   }, [applyPlaybackNow]);
 
   return {

@@ -826,20 +826,18 @@
   display: grid;
   grid-template-columns: 51% 1fr;
   min-height: 100dvh;
-  padding: 1.25rem;
   background: var(--bg-cell);
 }
 .poster {
   position: sticky;
-  top: 1.25rem;
-  height: max(32rem, calc(100dvh - 2.5rem));
+  top: 0;
+  height: max(32rem, 100dvh);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   overflow: hidden;
   isolation: isolate;
   padding: clamp(2rem, 3.6vw, 5rem);
-  border-radius: 2rem;
   background: #101734;
   color: white;
 }
@@ -863,7 +861,7 @@
 .poster-caption span { display: block; margin-top: .65rem; font-size: 1.0625rem; }
 .auth-column { display: flex; flex-direction: column; min-width: 0; padding-inline: 2rem; }
 .auth-tools { display: flex; align-items: center; justify-content: end; gap: .5rem; padding-top: max(.75rem,env(safe-area-inset-top)); }
-.auth-form { width: min(100%, 25rem); margin: auto; padding: 2rem 0 5rem; }
+.auth-form { width: min(100%, clamp(25rem, 32vw, 32rem)); margin: auto; padding: 2rem 0 5rem; }
 .auth-form h1 { font-size: clamp(2rem, 2.7vw, 2.6rem); }
 .auth-form .apple-segmented { padding: 4px; border-radius: 15px; margin-bottom: 1.65rem; }
 .auth-form .apple-segmented-btn { font-size: .9rem; border-radius: 11px; }
@@ -896,7 +894,7 @@
 }
 
 /* Room library */
-.library header { max-width: 61rem; }
+
 .library header > span svg { color: var(--accent-text); }
 .library-welcome {
   color: white;

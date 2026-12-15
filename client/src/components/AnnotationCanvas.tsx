@@ -177,6 +177,8 @@ export function AnnotationCanvas({
   const pointerDownRef = useRef<boolean>(false);
   const lastLaserEmitRef = useRef<number>(0);
 
+  const invalidate = useRef<() => void>(() => {});
+
   // Laser trails keyed by memberKey ('local' for own pointer)
   const laserTrailsRef = useRef<Map<string, LaserTrailPoint[]>>(new Map());
 
@@ -195,6 +197,7 @@ export function AnnotationCanvas({
       if (trail.length > 40) trail.shift();
       laserTrailsRef.current.set(key, trail);
     }
+    invalidate.current();
   }, [remoteLasers]);
 
   // Keep canvas DPR & contentRect updated on resize / media dimension changes
@@ -205,7 +208,7 @@ export function AnnotationCanvas({
 
     const updateRect = () => {
       const rect = container.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.max(1, Math.floor(rect.width * dpr));
       canvas.height = Math.max(1, Math.floor(rect.height * dpr));
       sizeRef.current = { width: rect.width, height: rect.height };
@@ -216,6 +219,7 @@ export function AnnotationCanvas({
         mediaHeight
       );
       setContentRectState(contentRectRef.current);
+      invalidate.current();
     };
 
     updateRect();
@@ -229,11 +233,12 @@ export function AnnotationCanvas({
     let rafId = 0;
 
     const render = () => {
+      rafId = 0;
       const canvas = canvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          const dpr = window.devicePixelRatio || 1;
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, sizeRef.current.width, sizeRef.current.height);
 
@@ -308,10 +313,14 @@ export function AnnotationCanvas({
           }
         }
       }
-      rafId = requestAnimationFrame(render);
+      if (laserTrailsRef.current.size) invalidate.current();
     };
 
-    rafId = requestAnimationFrame(render);
+    // Coalesce pointer events and leave static frames on the canvas until something changes.
+    invalidate.current = () => {
+      if (!rafId) rafId = requestAnimationFrame(render);
+    };
+    invalidate.current();
     return () => cancelAnimationFrame(rafId);
   }, [liveStrokes, savedAnnotations, showSavedAnnotations, highlightedAnnotationId]);
 
@@ -326,6 +335,7 @@ export function AnnotationCanvas({
     if (stageMode !== 'annotate' || !canDraw) return;
     const pt = toNormalized(e);
     if (!pt) return;
+    invalidate.current();
 
     e.currentTarget.setPointerCapture(e.pointerId);
     pointerDownRef.current = true;
@@ -351,6 +361,7 @@ export function AnnotationCanvas({
     if (stageMode !== 'annotate' || !canDraw || !pointerDownRef.current) return;
     const pt = toNormalized(e);
     if (!pt) return;
+    invalidate.current();
 
     if (drawTool === 'laser') {
       const now = Date.now();
@@ -386,6 +397,7 @@ export function AnnotationCanvas({
   const finishPointer = () => {
     if (!pointerDownRef.current) return;
     pointerDownRef.current = false;
+    invalidate.current();
 
     if (drawTool === 'laser') {
       onLaserEnd();

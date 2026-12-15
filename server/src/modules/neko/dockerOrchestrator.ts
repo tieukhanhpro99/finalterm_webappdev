@@ -1,3 +1,4 @@
+import { videoProfiles } from './videoProfiles.js';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -143,6 +144,8 @@ export class DockerNekoOrchestrator {
           'NEKO_SERVER_BIND=:8080',
           'NEKO_SERVER_PROXY=true',
           'NEKO_DESKTOP_SCREEN=1280x720@30',
+          'NEKO_CAPTURE_VIDEO_CODEC=vp8',
+          'NEKO_CAPTURE_VIDEO_PIPELINES=' + JSON.stringify(videoProfiles),
           'NEKO_MEMBER_PROVIDER=multiuser',
           `NEKO_MEMBER_MULTIUSER_USER_PASSWORD=${this.config.nekoUserPassword}`,
           `NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD=${this.config.nekoAdminPassword}`,
