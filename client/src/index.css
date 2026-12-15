@@ -2,7 +2,7 @@
 
 /*
  * Fauve Design Tokens — Apple HIG two-layer model (content + functional Liquid Glass layer).
- * Follows the system Light / Dark appearance; no in-app appearance switch (dark-mode.md › Best practices).
+ * Follow system appearance until the viewer chooses a theme.
  * Text pairs verified >= 4.5:1 with .agents/skills/apple-design/scripts/contrast.mjs.
  *
  * Signature: "Fauve inks". Fauvism is the movement of pure, unmixed colour. Each room member is
@@ -10,7 +10,7 @@
  * so the colour on the stage always says who is pointing. Inks are never used for text.
  */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   /* Semantic Backgrounds */
   --bg: #ffffff;
@@ -107,8 +107,8 @@
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
+    color-scheme: dark;
     --bg: #000000;
     --bg-2: #1c1c1e;
     --bg-grouped: #101014;
@@ -155,7 +155,6 @@
     --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
 
     --scrim: rgba(0, 0, 0, 0.55);
-  }
 }
 
 /* Increase Contrast (liquid-glass.md › Review checklist, item 5) */
@@ -171,8 +170,8 @@
   }
 }
 
-@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
-  :root {
+@media (prefers-contrast: more) {
+  :root[data-theme="dark"] {
     --label-2: rgba(235, 235, 245, 0.9);
     --separator: rgba(235, 235, 245, 0.45);
     --glass-bg: rgba(18, 18, 20, 0.97);
@@ -972,4 +971,72 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .stage-sources :is(button, label) { background: #1a1c31; }
+}
+
+.theme-toggle { width: 44px; height: 44px; flex: none; background: var(--fill-2); }
+.library-actions { display: grid; gap: 1.5rem; min-width: 0; }
+.library-rooms { min-width: 0; }
+@media (min-width: 64rem) {
+  .library { --gutter: clamp(1.5rem, 3vw, 4rem); }
+  .library > .sticky {
+    padding: .75rem var(--gutter);
+    background: var(--bg-cell);
+    border-bottom: 1px solid var(--glass-border);
+  }
+  .library header.apple-glass {
+    border: 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .library main {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) clamp(24rem,30vw,30rem);
+    grid-template-rows: auto 1fr;
+    gap: 2rem var(--gutter);
+    padding: 2rem var(--gutter);
+  }
+  .library main > * { margin: 0; }
+  .library-welcome {
+    display: flex;
+    min-height: clamp(16rem, 34vh, 24rem);
+    align-items: end;
+    padding: clamp(2rem,3vw,3.5rem);
+    background: linear-gradient(0deg,#0b0c29e8,transparent 85%),url('/dusk.webp') center 53% / cover;
+    border-radius: 26px;
+  }
+  .library-welcome h1, .library-welcome p { max-width: 100%; }
+  .library-welcome h1 { font-size: clamp(2rem, 2.8vw, 3.2rem); line-height: 1.15; letter-spacing: -.045em; }
+  .library-welcome p { margin-top: .6rem; font-size: 1rem; }
+  .library-actions { grid-area: 1 / 2 / 3 / 3; align-self: start; gap: 2rem; }
+  .library-actions > .grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 0 1.5rem;
+    background: var(--bg-cell);
+    border-radius: 24px;
+    border: 1px solid var(--glass-border);
+  }
+  .library-actions > .grid form { padding: 1.5rem 0; border: none; border-radius: 0; box-shadow: none; }
+  .library-actions > .grid form + form { border-top: 1px solid var(--glass-border); }
+  .library-actions .apple-list-row { padding: 1.25rem; gap: 1rem; }
+  .library-actions .apple-list-row > div:last-child { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+  .library-rooms > .grid { grid-template-columns: repeat(auto-fill,minmax(19rem,1fr)); }
+  .library-rooms > .apple-card {
+    border: 1px dashed var(--separator);
+    box-shadow: none;
+    padding: 3.5rem 1rem;
+    background: transparent;
+  }
+  .library-rooms > .apple-card svg { color: var(--accent-text); }
+  .library .apple-section-header { font-size: 1.35rem; }
+  .library-rooms article { border-radius: 18px; }
+  .library-rooms article > button { padding: 1.25rem; }
+  .library-rooms article:hover { background: var(--accent-tint); }
+}
+@media (max-width: 639px) {
+  .library header { gap: .25rem; padding-inline: .5rem; }
+  .library header > span { font-size: 1.25rem; }
+  .library header > div { gap: .25rem; }
 }

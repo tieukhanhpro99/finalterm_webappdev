@@ -1,3 +1,4 @@
+import { ThemeToggle } from '../components/ThemeToggle.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -671,6 +672,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <ThemeToggle />
             {/* Fauve Ink Presence Stack */}
             {onlineMembers.length > 0 && (
               <div className="hidden md:flex">

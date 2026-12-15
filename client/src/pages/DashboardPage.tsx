@@ -1,3 +1,4 @@
+import { ThemeToggle } from '../components/ThemeToggle.js';
 import { useEffect, useId, useState } from 'react';
 import {
   ChevronRight,
@@ -199,6 +200,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
         <header className="apple-glass mx-auto flex w-full items-center justify-between gap-3 rounded-[20px] px-3.5 py-2">
           <FauveBrand />
           <div className="flex shrink-0 items-center gap-2">
+            <ThemeToggle />
             {!isOnline && (
               <span
                 role="status"
@@ -306,93 +308,145 @@ export function DashboardPage({ onOpenRoom }: Props) {
         </div>
 
         {/* Actions Grid — max 1 prominent button per view (buttons.md) */}
-        <div className={session?.role === 'host' ? 'grid gap-4 md:grid-cols-2' : ''}>
-          {session?.role === 'host' && (
-            <form onSubmit={handleCreateRoom} className="apple-card p-5">
+        <div className="library-actions">
+          <div className={session?.role === 'host' ? 'grid gap-4 md:grid-cols-2' : ''}>
+            {session?.role === 'host' && (
+              <form onSubmit={handleCreateRoom} className="apple-card p-5">
+                <h2 className="flex items-center gap-2 text-[19px] font-semibold tracking-tight">
+                  <Clapperboard size={21} aria-hidden="true" className="text-[var(--accent-text)]" />
+                  {t('createRoomTitle')}
+                </h2>
+                <p className="mt-2 text-[14px] leading-[20px] text-[var(--label-2)]">
+                  {t('createRoomDesc')}
+                </p>
+                <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+                  <label htmlFor={`${uid}-new-room`} className="sr-only">
+                    {t('roomNameLabel')}
+                  </label>
+                  <input
+                    id={`${uid}-new-room`}
+                    type="text"
+                    value={newRoomName}
+                    onChange={(e) => setNewRoomName(e.target.value)}
+                    placeholder={t('createRoomPlaceholder')}
+                    disabled={!isOnline}
+                    className="apple-field min-w-0 flex-1"
+                  />
+                  <button
+                    type="submit"
+                    disabled={creating || !isOnline}
+                    className="apple-btn-prominent min-h-[44px] shrink-0 px-4 text-[15px]"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>{t('createRoomBtn')}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (joinCode.trim()) onOpenRoom(joinCode.trim().toUpperCase());
+              }}
+              className="apple-card p-5"
+            >
               <h2 className="flex items-center gap-2 text-[19px] font-semibold tracking-tight">
-                <Clapperboard size={21} aria-hidden="true" className="text-[var(--accent-text)]" />
-                {t('createRoomTitle')}
+                <Ticket size={21} aria-hidden="true" className="text-[var(--accent-text)]" />
+                {t('joinRoomTitle')}
               </h2>
               <p className="mt-2 text-[14px] leading-[20px] text-[var(--label-2)]">
-                {t('createRoomDesc')}
+                {t('joinRoomDesc')}
               </p>
               <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-                <label htmlFor={`${uid}-new-room`} className="sr-only">
-                  {t('roomNameLabel')}
+                <label htmlFor={`${uid}-join-code`} className="sr-only">
+                  {t('roomCodeLabel')}
                 </label>
                 <input
-                  id={`${uid}-new-room`}
+                  id={`${uid}-join-code`}
                   type="text"
-                  value={newRoomName}
-                  onChange={(e) => setNewRoomName(e.target.value)}
-                  placeholder={t('createRoomPlaceholder')}
+                  required
+                  minLength={6}
+                  maxLength={6}
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value.trim().toUpperCase())}
+                  placeholder="A7K9P2"
                   disabled={!isOnline}
-                  className="apple-field min-w-0 flex-1"
+                  className="apple-field min-w-0 flex-1 font-mono uppercase tracking-[0.18em]"
                 />
                 <button
                   type="submit"
-                  disabled={creating || !isOnline}
-                  className="apple-btn-prominent min-h-[44px] shrink-0 px-4 text-[15px]"
+                  disabled={!isOnline || joinCode.trim().length !== 6}
+                  className="apple-btn-tinted min-h-[44px] shrink-0 px-4 text-[15px] bg-[var(--accent-tint)] text-[var(--accent-text)]"
                 >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span>{t('createRoomBtn')}</span>
+                  {t('joinRoomBtn')}
                 </button>
               </div>
             </form>
+          </div>
+
+          {error && (
+            <div role="alert" className="apple-banner bg-[var(--red-tint)] text-[var(--red-text)]">
+              {error}
+            </div>
           )}
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (joinCode.trim()) onOpenRoom(joinCode.trim().toUpperCase());
-            }}
-            className="apple-card p-5"
-          >
-            <h2 className="flex items-center gap-2 text-[19px] font-semibold tracking-tight">
-              <Ticket size={21} aria-hidden="true" className="text-[var(--accent-text)]" />
-              {t('joinRoomTitle')}
-            </h2>
-            <p className="mt-2 text-[14px] leading-[20px] text-[var(--label-2)]">
-              {t('joinRoomDesc')}
-            </p>
-            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-              <label htmlFor={`${uid}-join-code`} className="sr-only">
-                {t('roomCodeLabel')}
-              </label>
-              <input
-                id={`${uid}-join-code`}
-                type="text"
-                required
-                minLength={6}
-                maxLength={6}
-                autoCapitalize="characters"
-                autoCorrect="off"
-                spellCheck={false}
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.trim().toUpperCase())}
-                placeholder="A7K9P2"
-                disabled={!isOnline}
-                className="apple-field min-w-0 flex-1 font-mono uppercase tracking-[0.18em]"
-              />
-              <button
-                type="submit"
-                disabled={!isOnline || joinCode.trim().length !== 6}
-                className="apple-btn-tinted min-h-[44px] shrink-0 px-4 text-[15px] bg-[var(--accent-tint)] text-[var(--accent-text)]"
-              >
-                {t('joinRoomBtn')}
-              </button>
-            </div>
-          </form>
+          {/* Grouped Inset List Row for Persistent Browser Profile (writing.md: human-readable label) */}
+          {profile && (
+            <section aria-labelledby={`${uid}-profile-heading`}>
+              <h2 id={`${uid}-profile-heading`} className="apple-section-header">
+                {t('browserProfileSection')}
+              </h2>
+              <div className="apple-list">
+                <div className="apple-list-row flex-wrap">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[var(--green-tint)] text-[var(--green-text)]">
+                      <FolderLock className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[15px] font-semibold text-[var(--label)]">
+                        {t('browserProfileName')}
+                      </p>
+                      <p className="text-[13px] text-[var(--label-2)]">
+                        {t('profileDesc')} ·{' '}
+                        <span className="font-mono font-medium">
+                          {((profile.profileBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1.5 text-[12px] font-medium text-[var(--label-2)]">
+                      <span
+                        className={`status-dot ${
+                          profile.activeRoomId ? 'bg-[var(--amber)]' : 'bg-[var(--green)]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {profile.activeRoomId ? t('profileLocked') : t('profileReady')}
+                    </span>
+                    {!profile.activeRoomId && isOnline && (
+                      <button
+                        type="button"
+                        disabled={resettingProfile}
+                        onClick={() => void handleResetProfile()}
+                        className="apple-btn-tinted apple-hit-target px-3 text-[13px] text-[var(--red-text)]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t('profileReset')}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
         </div>
-
-        {error && (
-          <div role="alert" className="apple-banner bg-[var(--red-tint)] text-[var(--red-text)]">
-            {error}
-          </div>
-        )}
-
         {/* Recent Rooms Section — primary content first */}
-        <section aria-labelledby={`${uid}-rooms-heading`}>
+        <section className="library-rooms" aria-labelledby={`${uid}-rooms-heading`}>
           <div className="flex items-center justify-between">
             <h2 id={`${uid}-rooms-heading`} className="apple-section-header">
               {isOnline ? t('recentRooms') : t('recentRoomsOffline')}
@@ -484,56 +538,6 @@ export function DashboardPage({ onOpenRoom }: Props) {
           )}
         </section>
 
-        {/* Grouped Inset List Row for Persistent Browser Profile (writing.md: human-readable label) */}
-        {profile && (
-          <section aria-labelledby={`${uid}-profile-heading`}>
-            <h2 id={`${uid}-profile-heading`} className="apple-section-header">
-              {t('browserProfileSection')}
-            </h2>
-            <div className="apple-list">
-              <div className="apple-list-row flex-wrap">
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[var(--green-tint)] text-[var(--green-text)]">
-                    <FolderLock className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[15px] font-semibold text-[var(--label)]">
-                      {t('browserProfileName')}
-                    </p>
-                    <p className="text-[13px] text-[var(--label-2)]">
-                      {t('profileDesc')} ·{' '}
-                      <span className="font-mono font-medium">
-                        {((profile.profileBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB
-                      </span>
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill-2)] px-3 py-1.5 text-[12px] font-medium text-[var(--label-2)]">
-                    <span
-                      className={`status-dot ${
-                        profile.activeRoomId ? 'bg-[var(--amber)]' : 'bg-[var(--green)]'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    {profile.activeRoomId ? t('profileLocked') : t('profileReady')}
-                  </span>
-                  {!profile.activeRoomId && isOnline && (
-                    <button
-                      type="button"
-                      disabled={resettingProfile}
-                      onClick={() => void handleResetProfile()}
-                      className="apple-btn-tinted apple-hit-target px-3 text-[13px] text-[var(--red-text)]"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{t('profileReset')}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </section>
-        )}
       </main>
 
       {offlineRoom && (

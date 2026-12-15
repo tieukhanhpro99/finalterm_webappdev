@@ -396,7 +396,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .permissions > button { min-width: 44px; min-height: 44px; }
 .panel-members .apple-list-row { padding-inline: 1rem; }
 .panel-members .apple-list-row span { overflow-wrap: normal; }
-@media (prefers-color-scheme: dark) {
+:root[data-theme="dark"] {
   .chat-message:not(.mine) p, .account-identity .apple-avatar,
   .studio-panel .apple-list, .quality-details, .note-filters select { background: var(--bg-elevated); }
   .chat-composer textarea::placeholder { color: var(--placeholder); }
@@ -506,4 +506,43 @@ body:has(dialog[open]) { overflow: hidden; }
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+
+.youtube-share, .youtube-sheet a {
+  display: inline-flex;
+  gap: .5rem;
+  align-items: center;
+  min-height: 44px;
+  font-size: .9rem;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+.youtube-share { background: var(--accent-tint); padding-inline: 1rem; border-radius: 24px; }
+.stage-welcome .youtube-share { margin-top: 1rem; color: white; background: #11152ecc; border: 1px solid #ffffff55; }
+.youtube-sheet {
+  width: min(26rem, 94vw);
+  margin: auto;
+  padding: 1.5rem;
+  border-radius: 24px;
+  color: var(--label);
+  background: var(--bg-cell);
+  text-align: left;
+  font-size: 1rem;
+}
+.youtube-sheet::backdrop { background: var(--scrim); }
+.youtube-sheet h2 { font-size: 1.35rem; font-weight: 650; line-height: 44px; }
+.youtube-sheet p { margin-top: .75rem; color: var(--label-2); }
+.youtube-sheet .apple-btn-prominent { width: 100%; margin-top: 1.5rem; min-height: 48px; }
+@media (min-width: 64rem) {
+  .studio-header { border-bottom: 1px solid var(--edge); background: var(--bg-cell); padding-bottom: .5rem; }
+  .studio-header header .apple-icon-btn { background: var(--fill-2); }
+  .studio main { padding-top: 1rem; }
+  .studio .room-tabs button { border-radius: 12px; }
+  .studio .room-tabs [aria-pressed=true] { box-shadow: none; }
+  .studio .browser-tools { background: var(--bg-cell); }
+  .browser-actions .apple-icon-btn { background: transparent; }
+  .browser-actions .apple-icon-btn:hover { background: var(--fill-2); }
+  .stage-welcome { background-image: linear-gradient(0deg,#080c26f7,#0b102d99 55%,#11142c22),url('/dusk.webp'); }
+  .stage-welcome > .my-auto { margin-block: auto 5%; }
+  .stage-welcome h3 { font-size: clamp(1.75rem,2.6vw,3rem); }
 }

@@ -155,16 +155,17 @@ export function useScreenShare(params: {
   );
 
   const startScreenShare = useCallback(
-    async (preset: 'motion' | 'detail' = 'motion') => {
+    async (preset: 'motion' | 'detail' = 'motion', preferTab = false) => {
       setShareError(null);
       if (!navigator.mediaDevices?.getDisplayMedia) {
         setShareError('Trình duyệt hiện tại không hỗ trợ chia sẻ màn hình (getDisplayMedia).');
         return;
       }
       try {
-        await ensureIceServers();
+        // Keep the browser picker in the user gesture. Offers load ICE servers later.
         const stream = await navigator.mediaDevices.getDisplayMedia({
           video: {
+            ...(preferTab ? { displaySurface: 'browser' } : {}),
             frameRate: preset === 'motion' ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 },
             width: { ideal: 1920 },
             height: { ideal: 1080 },
@@ -220,7 +221,6 @@ export function useScreenShare(params: {
       }
     },
     [
-      ensureIceServers,
       stopScreenShare,
       stopLocalCapture,
       closeAllPeers,

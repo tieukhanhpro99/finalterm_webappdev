@@ -1,3 +1,4 @@
+import { ThemeToggle } from '../components/ThemeToggle.js';
 import { useId, useState } from 'react';
 import { Download, Eye, EyeOff, ArrowRight, LockKeyhole, UserRound, WifiOff } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore.js';
@@ -92,6 +93,7 @@ export function AuthPage({ initialJoinCode, onAuthenticated }: Props) {
               {t('installPwa')}
             </button>
           )}
+          <ThemeToggle />
           <LanguageSwitcher />
         </div>
 
