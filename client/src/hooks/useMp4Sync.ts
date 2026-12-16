@@ -9,6 +9,16 @@ export function shouldSeek(drift: number, command: boolean, ready: boolean, sinc
   return ready && sinceSeekMs >= 2000 && Math.abs(drift) > AUTO_DRIFT_THRESHOLD_SEC;
 }
 
+export function hasReachedMediaEnd(
+  targetSec: number,
+  duration: number,
+  ended: boolean
+): boolean {
+  if (!Number.isFinite(duration) || duration <= 0) return false;
+  if (targetSec >= duration - 0.05) return true;
+  return ended && targetSec >= duration - 0.15;
+}
+
 export function computeExpectedPlaybackPosition(
   playback: PlaybackState,
   clockOffsetMs: number,
@@ -68,16 +78,20 @@ export function useMp4Sync(params: {
       const ready = !video.seeking && video.readyState >= 3;
       const finiteDuration =
         typeof video.duration === 'number' && Number.isFinite(video.duration) && video.duration > 0;
+      const reachedEnd = finiteDuration && hasReachedMediaEnd(targetSec, video.duration, video.ended);
       const seekTarget = finiteDuration ? Math.min(targetSec, video.duration) : targetSec;
-      if (shouldSeek(video.currentTime - seekTarget, immediate, ready, performance.now() - lastSeek.current)) {
+      if (
+        !(video.ended && reachedEnd) &&
+        shouldSeek(video.currentTime - seekTarget, immediate, ready, performance.now() - lastSeek.current)
+      ) {
         if (Number.isFinite(seekTarget) && seekTarget >= 0) {
           lastSeek.current = performance.now();
           video.currentTime = seekTarget;
         }
       }
 
-      if (playback.paused) {
-        if (!video.paused) {
+      if (playback.paused || reachedEnd) {
+        if (playback.paused && !video.paused) {
           video.pause();
         }
         setAutoplayBlocked(false);

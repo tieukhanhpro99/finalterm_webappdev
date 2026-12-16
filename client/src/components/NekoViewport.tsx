@@ -163,7 +163,7 @@ export function NekoViewport({
 
   const [urlInput, setUrlInput] = useState(nekoStatus.currentUrl || 'https://www.youtube.com');
   const [kbInput, setKbInput] = useState('');
-  const [connState, setConnState] = useState<'idle' | 'connecting' | 'connected' | 'demo' | 'error'>('idle');
+  const [connState, setConnState] = useState<'idle' | 'connecting' | 'connected' | 'waiting' | 'demo' | 'error'>('idle');
   const [iceState, setIceState] = useState<'idle' | 'connecting' | 'connected' | 'failed'>('idle');
   const [hasVideoTrack, setHasVideoTrack] = useState(false);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
@@ -182,6 +182,10 @@ export function NekoViewport({
   canControlRef.current = canControl;
   const interactiveRef = useRef(interactive);
   interactiveRef.current = interactive;
+  const nekoPortRef = useRef<number | null>(nekoStatus.port ?? null);
+  nekoPortRef.current = nekoStatus.port ?? null;
+  const formatPortHint = (port: number | null | undefined) =>
+    port ? `UDP/TCP ${port}` : 'UDP/TCP 52000–52003';
 
   useEffect(() => {
     const prevActive = prevNekoActiveRef.current;
@@ -194,12 +198,19 @@ export function NekoViewport({
         window.clearTimeout(iceDisconnectTimerRef.current);
         iceDisconnectTimerRef.current = null;
       }
-      setConnState('idle');
+      setConnState(nekoStatus.mode === 'demo' ? 'demo' : 'waiting');
       setIceState('idle');
       setHasVideoTrack(false);
       setStatusMessage('');
     }
-  }, [nekoStatus.active]);
+  }, [nekoStatus.active, nekoStatus.mode]);
+
+  useEffect(() => {
+    if (nekoStatus.active && connState === 'waiting') {
+      setStatusMessage('');
+      setReconnectNonce((n) => n + 1);
+    }
+  }, [nekoStatus.active, connState]);
 
   useEffect(() => {
     setUrlInput(nekoStatus.currentUrl);
@@ -374,17 +385,23 @@ export function NekoViewport({
             ? iceRes.iceServers
             : [{ urls: 'stun:stun.l.google.com:19302' }];
 
-        if (info.mode === 'demo' || !info.wsPath) {
+        if (info.mode === 'demo') {
           setConnState('demo');
           setStatusMessage('');
           return;
         }
 
-        if (!info.active) {
-          setConnState('error');
-          setStatusMessage('Chủ phòng chưa khởi động phiên trình duyệt Neko.');
+        if (!info.active || !info.wsPath) {
+          setConnState('waiting');
+          setStatusMessage(
+            lang === 'vi'
+              ? 'Chủ phòng chưa khởi động trình duyệt chung. Sẽ tự động kết nối ngay khi sẵn sàng...'
+              : 'Waiting for the host to start the shared browser. Will connect automatically...'
+          );
           return;
         }
+
+        const activePort = info.status?.port ?? nekoPortRef.current;
 
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const ws = new WebSocket(`${proto}//${window.location.host}${info.wsPath}`);
@@ -488,7 +505,7 @@ export function NekoViewport({
                         ) {
                           setIceState('failed');
                           setStatusMessage(
-                            'Kết nối WebRTC ICE bị gián đoạn (kiểm tra cổng UDP/TCP 52000 trên Oracle Cloud VCN Security List).'
+                            `Kết nối WebRTC ICE bị gián đoạn (kiểm tra cổng ${formatPortHint(activePort ?? nekoPortRef.current)} trên Oracle Cloud VCN Security List).`
                           );
                         }
                       }, 5000);
@@ -501,7 +518,7 @@ export function NekoViewport({
                     if (nekoActiveRef.current) {
                       setIceState('failed');
                       setStatusMessage(
-                        'Kết nối WebRTC ICE bị chặn (kiểm tra cổng UDP/TCP 52000 trên Oracle Cloud VCN Security List).'
+                        `Kết nối WebRTC ICE bị chặn (kiểm tra cổng ${formatPortHint(activePort ?? nekoPortRef.current)} trên Oracle Cloud VCN Security List).`
                       );
                     }
                   }
@@ -1244,7 +1261,7 @@ export function NekoViewport({
                     </p>
                     <p className="text-xs text-[var(--media-label-2)]">
                       {statusMessage ||
-                        'Hãy mở cổng UDP 52000 (và TCP 52000) trong Oracle Cloud Console → VCN → Subnet Security List.'}
+                        `Hãy mở cổng ${formatPortHint(nekoStatus.port)} trong Oracle Cloud Console → VCN → Subnet Security List.`}
                     </p>
                   </div>
                   <button
@@ -1258,6 +1275,23 @@ export function NekoViewport({
               </div>
             )}
           </>
+        ) : connState === 'waiting' || (connState === 'idle' && nekoStatus.mode !== 'demo') ? (
+          <div className="apple-glass-clear flex max-w-md flex-col items-center gap-3 rounded-[22px] px-6 py-5 text-center">
+            <Loader2 className="h-6 w-6 animate-spin text-[var(--media-amber)]" />
+            <p className="text-xs text-[var(--media-label)]">
+              {statusMessage ||
+                (lang === 'vi'
+                  ? 'Đang chờ chủ phòng khởi động trình duyệt chung...'
+                  : 'Waiting for the host to start the shared browser...')}
+            </p>
+            <button
+              type="button"
+              onClick={() => setReconnectNonce((n) => n + 1)}
+              className="hud-btn hud-btn-label hud-btn-prominent text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> {lang === 'vi' ? 'Thử kết nối lại' : 'Retry'}
+            </button>
+          </div>
         ) : connState === 'error' ? (
           <div className="apple-glass-clear flex max-w-md flex-col items-center gap-3 rounded-[22px] px-6 py-5 text-center">
             <AlertTriangle className="h-7 w-7 text-[var(--media-red)]" />

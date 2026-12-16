@@ -213,4 +213,82 @@ describe('Security, Cookie, Room Join, Range, Chat & Live Undo Regressions', () 
     s1.disconnect();
     s2.disconnect();
   });
+
+  it('aggregates and resets per-room browser profiles on /api/profile and blocks reset while active', async () => {
+    const reg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'profile_owner',
+        password: 'password123',
+        displayName: 'Profile Owner',
+      }),
+    });
+    assert.equal(reg.status, 201);
+    const cookie = reg.headers.get('set-cookie')!.split(';')[0];
+
+    const createRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ name: 'Profile Room' }),
+    });
+    assert.equal(createRes.status, 201);
+    const { room } = (await createRes.json()) as { room: { id: string } };
+
+    const roomProfileDir = path.join(tmpDir, 'profiles', `room_${room.id}`);
+    fs.mkdirSync(roomProfileDir, { recursive: true });
+    const cookiesFile = path.join(roomProfileDir, 'Cookies');
+    fs.writeFileSync(cookiesFile, Buffer.alloc(1024, 0x41));
+
+    const startRes = await fetch(`${baseUrl}/api/rooms/${room.id}/neko/session`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(startRes.status, 200);
+
+    const activeProfileRes = await fetch(`${baseUrl}/api/profile`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(activeProfileRes.status, 200);
+    const activeProfile = (
+      (await activeProfileRes.json()) as {
+        profile: { activeRoomId: string | null; profileBytes: number };
+      }
+    ).profile;
+    assert.equal(activeProfile.activeRoomId, room.id);
+    assert.ok(activeProfile.profileBytes >= 1024);
+
+    const lockedReset = await fetch(`${baseUrl}/api/profile/reset`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(lockedReset.status, 409);
+
+    const stopRes = await fetch(`${baseUrl}/api/rooms/${room.id}/neko/stop`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(stopRes.status, 200);
+
+    const unlockedReset = await fetch(`${baseUrl}/api/profile/reset`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(unlockedReset.status, 200);
+    const resetJson = (await unlockedReset.json()) as { ok: boolean; profileBytes: number };
+    assert.equal(resetJson.ok, true);
+    assert.equal(resetJson.profileBytes, 0);
+    assert.equal(fs.existsSync(cookiesFile), false);
+
+    const afterProfileRes = await fetch(`${baseUrl}/api/profile`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(afterProfileRes.status, 200);
+    const afterProfile = (
+      (await afterProfileRes.json()) as {
+        profile: { activeRoomId: string | null; profileBytes: number };
+      }
+    ).profile;
+    assert.equal(afterProfile.activeRoomId, null);
+    assert.equal(afterProfile.profileBytes, 0);
+  });
 });

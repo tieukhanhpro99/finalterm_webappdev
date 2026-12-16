@@ -105,6 +105,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
 
   const [socket] = useState(() => getFauveSocket());
   const [connected, setConnected] = useState(false);
+  const [roomJoinSeq, setRoomJoinSeq] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
@@ -183,6 +184,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
       setLoading(true);
       setError(null);
       setNekoStats(null);
+      setRoomJoinSeq(0);
       try {
         let res = await api.getRoomByCode(roomCode);
         if (!active) return;
@@ -228,6 +230,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
             if (!active) return;
             if (ack?.ok && ack.data) {
               setSnapshot(ack.data);
+              setRoomJoinSeq((n) => n + 1);
               if (session?.memberKey) {
                 void cacheAnnotationsForOffline(
                   session.memberKey,
@@ -361,6 +364,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
     roomId: snapshot?.room.id ?? '',
     myMemberKey: session?.memberKey ?? '',
     participants: snapshot?.callParticipants ?? [],
+    roomJoinSeq,
   });
 
   const screen = useScreenShare({
@@ -375,6 +379,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
       preset: 'motion',
     },
     members: snapshot?.members ?? [],
+    roomJoinSeq,
     onStatsUpdate: useCallback((st: WebRtcStatsSnapshot | null) => {
       if (st) setNekoStats(st);
     }, []),

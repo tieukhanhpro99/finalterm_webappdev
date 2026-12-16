@@ -475,8 +475,9 @@ export function StageView({
       }
       return;
     }
-    onPlaybackCommand(playback.paused ? 'play' : 'pause', currentTime);
-  }, [localDetached, canControl, onPlaybackCommand, playback.paused, currentTime]);
+    const restartFromZero = playback.paused && duration > 0 && currentTime >= duration - 0.15;
+    onPlaybackCommand(playback.paused ? 'play' : 'pause', restartFromZero ? 0 : currentTime);
+  }, [localDetached, canControl, onPlaybackCommand, playback.paused, currentTime, duration]);
 
   const handleMp4Scrub = useCallback(
     (nextPos: number) => {
@@ -1250,6 +1251,16 @@ export function StageView({
               onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
               onPlay={() => setLocalVideoPaused(false)}
               onPause={() => setLocalVideoPaused(true)}
+              onEnded={(e) => {
+                setLocalVideoPaused(true);
+                const v = e.currentTarget;
+                const endPos =
+                  Number.isFinite(v.duration) && v.duration > 0 ? v.duration : v.currentTime;
+                setCurrentTime(endPos);
+                if (!localDetached && !localPreview && canControl && !playback.paused) {
+                  onPlaybackCommand('pause', endPos);
+                }
+              }}
               onCanPlay={handleRecoveredFromWaiting}
               onError={() => setMp4Error(t('mp4DecodeError'))}
               className="h-full w-full object-contain"

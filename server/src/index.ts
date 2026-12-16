@@ -94,7 +94,7 @@ export async function buildServer(overrides: Partial<ServerConfig> = {}) {
     return reply.send({ iceServers });
   });
 
-  registerAuthRoutes(fastify, db, config, paths, coordinator, getIO);
+  registerAuthRoutes(fastify, db, config, paths, coordinator, getIO, orchestrator);
   registerRoomRoutes(fastify, db, paths, coordinator, config, orchestrator, getIO);
   registerMediaRoutes(fastify, db, paths, config, quotaManager, getIO, coordinator);
   registerTusRoutes(fastify, db, paths, config, quotaManager, getIO);

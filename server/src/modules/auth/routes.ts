@@ -12,6 +12,8 @@ import type {
 import type { ServerConfig } from '../../config.js';
 import type { FauveStoragePaths } from '../../db.js';
 import type { RoomRuntimeCoordinator } from '../rooms/roomState.js';
+import type { DockerNekoOrchestrator } from '../neko/dockerOrchestrator.js';
+import { getRoomBrowserDiskKey } from '../neko/profileManager.js';
 import {
   disconnectSessionSockets,
   disconnectUserSockets,
@@ -85,7 +87,8 @@ export function registerAuthRoutes(
   config: ServerConfig,
   paths: FauveStoragePaths,
   coordinator?: RoomRuntimeCoordinator,
-  getIO?: () => SocketIOServer<ClientToServerEvents, ServerToClientEvents> | null
+  getIO?: () => SocketIOServer<ClientToServerEvents, ServerToClientEvents> | null,
+  orchestrator?: DockerNekoOrchestrator | null
 ): void {
   const checkAuthRate = createAuthRateLimiter();
 
@@ -402,15 +405,35 @@ export function registerAuthRoutes(
       return reply.code(404).send({ error: 'Không tìm thấy hồ sơ trình duyệt.' });
     }
 
-    const profileDir = path.join(paths.profilesDir, profile.disk_key);
+    const ownedRooms = db
+      .prepare(`SELECT id FROM rooms WHERE host_user_id = ?`)
+      .all(session.userId) as Array<{ id: string }>;
+
+    let activeRoomId: string | null = null;
+    let totalBytes = 0;
+    const seenKeys = new Set<string>();
+    for (const r of ownedRooms) {
+      if (!activeRoomId && (coordinator?.getNekoEntry(r.id) || orchestrator?.isRoomStarting(r.id))) {
+        activeRoomId = r.id;
+      }
+      const diskKey = getRoomBrowserDiskKey(r.id);
+      if (!seenKeys.has(diskKey)) {
+        seenKeys.add(diskKey);
+        totalBytes += getDirSizeBytes(path.join(paths.profilesDir, diskKey));
+      }
+    }
+    if (!seenKeys.has(profile.disk_key)) {
+      totalBytes += getDirSizeBytes(path.join(paths.profilesDir, profile.disk_key));
+    }
+
     const info: BrowserProfileInfo = {
       id: profile.id,
       ownerUserId: profile.owner_user_id,
       diskKey: profile.disk_key,
-      activeRoomId: profile.active_room_id,
-      lockedAt: profile.locked_at,
+      activeRoomId,
+      lockedAt: activeRoomId ? Date.now() : null,
       createdAt: profile.created_at,
-      profileBytes: getDirSizeBytes(profileDir),
+      profileBytes: totalBytes,
     };
 
     return reply.send({ profile: info });
@@ -419,6 +442,12 @@ export function registerAuthRoutes(
   fastify.delete('/api/profile/reset', async (req, reply) => {
     const session = requireHostUser(db, req, reply);
     if (!session || !session.userId) return;
+
+    if (config.nekoMode === 'single') {
+      return reply.code(409).send({
+        error: 'Chế độ single dùng chung một volume trình duyệt; đặt lại hồ sơ theo từng phòng chỉ khả dụng ở chế độ docker.',
+      });
+    }
 
     const profile = db
       .prepare(
@@ -431,16 +460,37 @@ export function registerAuthRoutes(
     if (!profile) {
       return reply.code(404).send({ error: 'Không tìm thấy hồ sơ trình duyệt.' });
     }
-    if (profile.active_room_id) {
+
+    const ownedRooms = db
+      .prepare(`SELECT id FROM rooms WHERE host_user_id = ?`)
+      .all(session.userId) as Array<{ id: string }>;
+
+    const isActiveInAnyOwnedRoom = ownedRooms.some(
+      (r) => Boolean(coordinator?.getNekoEntry(r.id) || orchestrator?.isRoomStarting(r.id))
+    );
+    if (isActiveInAnyOwnedRoom) {
       return reply.code(409).send({
         error: 'Hồ sơ đang được dùng trong phòng hoạt động. Hãy dừng trình duyệt trước khi đặt lại.',
       });
     }
 
-    const profileDir = path.join(paths.profilesDir, profile.disk_key);
-    fs.rmSync(profileDir, { recursive: true, force: true });
-    fs.mkdirSync(profileDir, { recursive: true });
-    return reply.send({ ok: true, diskKey: profile.disk_key, profileBytes: 0 });
+    for (const r of ownedRooms) {
+      const roomDir = path.join(paths.profilesDir, getRoomBrowserDiskKey(r.id));
+      fs.rmSync(roomDir, { recursive: true, force: true });
+      fs.mkdirSync(roomDir, { recursive: true });
+    }
+
+    const legacyDir = path.join(paths.profilesDir, profile.disk_key);
+    if (fs.existsSync(legacyDir)) {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+
+    return reply.send({
+      ok: true,
+      diskKey: profile.disk_key,
+      profileBytes: 0,
+      clearedRooms: ownedRooms.length,
+    });
   });
 
   // Guest join via invite link / room code (room-scoped session cookie)

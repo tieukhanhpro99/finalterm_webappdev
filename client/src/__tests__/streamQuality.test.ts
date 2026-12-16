@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { nextQuality, preferLowDelay } from '../lib/streamQuality.js';
-import { shouldSeek } from '../hooks/useMp4Sync.js';
+import { hasReachedMediaEnd, shouldSeek } from '../hooks/useMp4Sync.js';
 
 it('ignores an isolated spike and waits for sustained recovery before HD', () => {
   let state = nextQuality({ light: false, bad: 0, good: 0 }, 0.09, 0, 0);
@@ -32,4 +32,14 @@ it('does not force another seek on buffering recovery or an already aligned fram
   assert.equal(shouldSeek(-1, false, true, 2400), true);
   assert.equal(shouldSeek(-1, true, false, 100), true);
   assert.equal(shouldSeek(0, true, true, 5000), false);
+});
+
+it('detects MP4 end-of-playback so finished videos do not auto-replay from zero', () => {
+  assert.equal(hasReachedMediaEnd(2.59, 2.59, true), true);
+  assert.equal(hasReachedMediaEnd(2.55, 2.59, false), true);
+  assert.equal(hasReachedMediaEnd(2.5, 2.59, true), true);
+  assert.equal(hasReachedMediaEnd(2.5, 2.59, false), false);
+  assert.equal(hasReachedMediaEnd(0, 2.59, true), false);
+  assert.equal(hasReachedMediaEnd(1, 0, true), false);
+  assert.equal(hasReachedMediaEnd(1, Number.NaN, true), false);
 });

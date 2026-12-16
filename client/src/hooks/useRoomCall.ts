@@ -19,8 +19,9 @@ export function useRoomCall(params: {
   roomId: string;
   myMemberKey: string;
   participants: CallParticipant[];
+  roomJoinSeq?: number;
 }) {
-  const { socket, roomId, myMemberKey, participants } = params;
+  const { socket, roomId, myMemberKey, participants, roomJoinSeq = 0 } = params;
 
   const [joined, setJoined] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(true);
@@ -37,6 +38,11 @@ export function useRoomCall(params: {
   const joinedRef = useRef(false);
   const joiningRef = useRef(false);
   const mountedRef = useRef(true);
+  const audioEnabledRef = useRef(audioEnabled);
+  audioEnabledRef.current = audioEnabled;
+  const videoEnabledRef = useRef(videoEnabled);
+  videoEnabledRef.current = videoEnabled;
+  const prevRoomJoinSeqRef = useRef(roomJoinSeq);
   const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
   const iceLoadedRef = useRef(false);
 
@@ -228,6 +234,24 @@ export function useRoomCall(params: {
       socket.off('call:signal', onSignal);
     };
   }, [socket, roomId, createPeerConnection]);
+
+  // Re-join active call after Socket.IO reconnect + room:join ack
+  useEffect(() => {
+    if (roomJoinSeq === 0 || roomJoinSeq === prevRoomJoinSeqRef.current) {
+      prevRoomJoinSeqRef.current = roomJoinSeq;
+      return;
+    }
+    prevRoomJoinSeqRef.current = roomJoinSeq;
+    if (!joinedRef.current || !roomId) return;
+    for (const key of Array.from(pcsRef.current.keys())) {
+      closePeer(key);
+    }
+    socket.emit('call:join', {
+      roomId,
+      audioEnabled: audioEnabledRef.current,
+      videoEnabled: videoEnabledRef.current,
+    });
+  }, [roomJoinSeq, roomId, socket, closePeer]);
 
   const leaveCall = useCallback(() => {
     joinedRef.current = false;

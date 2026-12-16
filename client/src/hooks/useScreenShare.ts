@@ -13,9 +13,10 @@ export function useScreenShare(params: {
   myMemberKey: string;
   screenShare: ScreenShareState;
   members: RoomMember[];
+  roomJoinSeq?: number;
   onStatsUpdate?: (stats: WebRtcStatsSnapshot | null) => void;
 }) {
-  const { socket, roomId, myMemberKey, screenShare, members, onStatsUpdate } = params;
+  const { socket, roomId, myMemberKey, screenShare, members, roomJoinSeq = 0, onStatsUpdate } = params;
 
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
@@ -244,15 +245,15 @@ export function useScreenShare(params: {
     ]
   );
 
-  // Clean up when screenShare ends remotely
+  // Clean up when screenShare ends remotely or re-request offer on initial join / reconnect
   useEffect(() => {
     if (!screenShare.active) {
       stopLocalCapture();
       closeAllPeers();
       setRemoteStream(null);
       onStatsUpdate?.(null);
-    } else if (screenShare.sharerKey && screenShare.sharerKey !== myMemberKey) {
-      // Request offer if late joiner or missed initial offer
+    } else if (roomId && roomJoinSeq > 0 && screenShare.sharerKey && screenShare.sharerKey !== myMemberKey) {
+      // Request offer if late joiner, missed initial offer, or Socket.IO reconnected
       socket.emit('screenshare:request-offer', { roomId });
     }
   }, [
@@ -260,6 +261,7 @@ export function useScreenShare(params: {
     screenShare.sharerKey,
     myMemberKey,
     roomId,
+    roomJoinSeq,
     socket,
     stopLocalCapture,
     closeAllPeers,
