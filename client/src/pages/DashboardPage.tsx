@@ -18,7 +18,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { BrowserProfileInfo, RoomSummary } from '@fauve/shared';
-import { api } from '../lib/api.js';
+import { ApiError, api } from '../lib/api.js';
 import { useAuthStore } from '../stores/authStore.js';
 import { FauveBrand } from '../components/FauveBrand.js';
 import { usePWA } from '../hooks/usePWA.js';
@@ -63,6 +63,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
   } | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const ownerKey = session?.memberKey;
     const load = async () => {
       if (!ownerKey) {
@@ -72,6 +73,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
       if (isOnline) {
         try {
           const { rooms: list } = await api.getRooms();
+          if (cancelled) return;
           setRooms(list);
           for (const r of list) {
             void cacheRoomForOffline(ownerKey, r);
@@ -81,21 +83,35 @@ export function DashboardPage({ onOpenRoom }: Props) {
             list.map((r) => r.id)
           );
           if (session?.role === 'host') {
-            const p = await api.getProfile();
-            setProfile(p.profile);
+            try {
+              const p = await api.getProfile();
+              if (!cancelled) setProfile(p.profile);
+            } catch {
+              // keep room list even if profile fetch fails transiently
+            }
           }
           return;
-        } catch {
+        } catch (err: unknown) {
+          if (cancelled) return;
+          if (err instanceof ApiError && err.status === 401) {
+            void logout();
+            return;
+          }
           // Fall back to cached rooms
         }
       }
 
       const cached = await getCachedRooms(ownerKey);
-      setRooms(cached.map((c) => c.room));
+      if (!cancelled) {
+        setRooms(cached.map((c) => c.room));
+      }
     };
 
     void load();
-  }, [isOnline, session?.role, session?.memberKey]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, session?.role, session?.memberKey, logout]);
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -93,10 +93,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    useUploadStore.getState().clearAll();
     try {
       await api.logout();
     } finally {
-      useUploadStore.getState().clearAll();
       clearOfflineSessionHint();
       await clearOfflineCache();
       resetFauveSocket();

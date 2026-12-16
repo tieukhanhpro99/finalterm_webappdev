@@ -143,6 +143,10 @@ export function registerMediaRoutes(
       const declaredSize = hasValidXFileSize
         ? rawXFileSize
         : Math.max(0, contentLength - 1024);
+      const effectiveDeclared = Math.max(
+        declaredSize,
+        contentLength > 4096 ? contentLength - 4096 : 0
+      );
 
       if (
         (hintedKind === 'image' &&
@@ -163,7 +167,7 @@ export function registerMediaRoutes(
         });
       }
 
-      const reserveAmount = declaredSize > 0 ? declaredSize : maxAllowed;
+      let reserveAmount = effectiveDeclared > 0 ? Math.min(effectiveDeclared, maxAllowed) : maxAllowed;
       const reserved = quotaManager.tryReserve(
         db,
         session.userId,
@@ -257,7 +261,9 @@ export function registerMediaRoutes(
           });
         }
 
-        // Verify actual post-stream size against user quota (including TUS & other in-flight uploads)
+        // Update in-flight reservation to exact streamed size and verify quota
+        quotaManager.adjustReservation(session.userId, reserveAmount, totalBytes);
+        reserveAmount = totalBytes;
         const usedNow = quotaManager.getUsedBytes(db, session.userId);
         const otherInFlight = Math.max(
           0,
@@ -302,6 +308,21 @@ export function registerMediaRoutes(
         }
 
         const storedSizeBytes = totalBytes + docPagesBytes;
+        const finalUsedNow = quotaManager.getUsedBytes(db, session.userId);
+        const finalOtherInFlight = Math.max(
+          0,
+          quotaManager.getInFlightBytes(db, session.userId) - reserveAmount
+        );
+        if (finalUsedNow + finalOtherInFlight + storedSizeBytes > config.userQuotaBytes) {
+          fs.rmSync(readyPath, { force: true });
+          readyPath = null;
+          if (docPagesDir) {
+            fs.rmSync(docPagesDir, { recursive: true, force: true });
+          }
+          const quotaGb = (config.userQuotaBytes / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, '');
+          return reply.code(413).send({ error: `Dung lượng tài khoản vượt quá ${quotaGb} GB.` });
+        }
+
         const now = Date.now();
         const safeName = (part.filename || `media.${detected.ext}`).slice(0, 140);
 

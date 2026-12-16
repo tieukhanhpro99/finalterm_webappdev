@@ -57,7 +57,14 @@ export function useMp4Sync(params: {
   );
   const lastStateVersionRef = useRef<number>(0);
   const lastSeek = useRef(-Infinity);
-  const previousCommand = useRef({ version: -1, broadcast: -1, catchUp: -1 });
+  const previousCommand = useRef({
+    version: -1,
+    broadcast: -1,
+    catchUp: -1,
+    paused: playback.paused,
+    refPos: playback.refPositionSec,
+    appliedAt: playback.appliedAtServerMs,
+  });
   const prevDetachedRef = useRef<boolean>(detached);
 
   const applyPlaybackNow = useCallback(
@@ -115,9 +122,21 @@ export function useMp4Sync(params: {
     const caughtUp = prevDetachedRef.current && !detached;
     prevDetachedRef.current = detached;
     const previous = previousCommand.current;
-    const changed = previous.version !== playback.stateVersion ||
-      previous.broadcast !== lastBroadcastImmediate || previous.catchUp !== catchUpSeq;
-    previousCommand.current = { version: playback.stateVersion, broadcast: lastBroadcastImmediate, catchUp: catchUpSeq };
+    const changed =
+      previous.version !== playback.stateVersion ||
+      previous.broadcast !== lastBroadcastImmediate ||
+      previous.catchUp !== catchUpSeq ||
+      previous.paused !== playback.paused ||
+      previous.refPos !== playback.refPositionSec ||
+      previous.appliedAt !== playback.appliedAtServerMs;
+    previousCommand.current = {
+      version: playback.stateVersion,
+      broadcast: lastBroadcastImmediate,
+      catchUp: catchUpSeq,
+      paused: playback.paused,
+      refPos: playback.refPositionSec,
+      appliedAt: playback.appliedAtServerMs,
+    };
     void applyPlaybackNow(changed || caughtUp);
   }, [active, playback, lastBroadcastImmediate, detached, catchUpSeq, applyPlaybackNow]);
 

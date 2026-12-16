@@ -1,6 +1,6 @@
 import { nextQuality, preferLowDelay, type Quality } from '../lib/streamQuality.js';
 import { useT } from '../i18n/translations.js';
-import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CornerDownLeft,
@@ -48,7 +48,8 @@ interface Props {
   onMediaDimensions: (w: number, h: number) => void;
   onNavigateUrl: (url: string) => Promise<string>;
   onStopSession: () => Promise<void>;
-  onStatsUpdate?: (stats: WebRtcStatsSnapshot) => void;
+  onStatsUpdate?: (stats: WebRtcStatsSnapshot | null) => void;
+  onSyncNekoStatus?: (status: NekoStatus) => void;
 }
 
 const MODIFIER_KEYSYMS = new Set<number>([
@@ -124,6 +125,7 @@ export function NekoViewport({
   onNavigateUrl,
   onStopSession,
   onStatsUpdate,
+  onSyncNekoStatus,
 }: Props) {
   const [profiles, setProfiles] = useState(false);
   const [automaticLight, setAutomaticLight] = useState(false);
@@ -151,6 +153,8 @@ export function NekoViewport({
   const hasNekoControlRef = useRef<boolean>(false);
   const lastCompositionRef = useRef<{ text: string; ts: number } | null>(null);
   const iceDisconnectTimerRef = useRef<number | null>(null);
+  const activeBumpRef = useRef<number>(0);
+  const authRetryCountRef = useRef<number>(0);
 
   // Mobile touch gesture tracking
   const touchStateRef = useRef<{
@@ -172,6 +176,7 @@ export function NekoViewport({
     height: 720,
   });
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [floatingUrlError, setFloatingUrlError] = useState<string | null>(null);
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const { lang, t } = useT();
   const [demoSlide, setDemoSlide] = useState(1);
@@ -187,30 +192,72 @@ export function NekoViewport({
   const formatPortHint = (port: number | null | undefined) =>
     port ? `UDP/TCP ${port}` : 'UDP/TCP 52000–52003';
 
+  const teardownConnection = useCallback(() => {
+    if (iceDisconnectTimerRef.current !== null) {
+      window.clearTimeout(iceDisconnectTimerRef.current);
+      iceDisconnectTimerRef.current = null;
+    }
+    connectedAsControllerRef.current = false;
+    hasNekoControlRef.current = false;
+    myNekoSessionIdRef.current = null;
+
+    const ws = wsRef.current;
+    wsRef.current = null;
+    if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      if (ws.readyState === WebSocket.OPEN) {
+        for (const keysym of Array.from(heldKeysymsRef.current.values())) {
+          ws.send(JSON.stringify({ event: 'control/keyup', payload: { keysym } }));
+        }
+        for (const code of Array.from(heldMouseButtonsRef.current.values())) {
+          ws.send(JSON.stringify({ event: 'control/buttonup', payload: { code } }));
+        }
+      }
+      ws.close();
+    }
+    heldKeysymsRef.current.clear();
+    heldMouseButtonsRef.current.clear();
+
+    const pc = pcRef.current;
+    pcRef.current = null;
+    if (pc) {
+      pc.oniceconnectionstatechange = null;
+      pc.ontrack = null;
+      pc.onicecandidate = null;
+      pc.close();
+    }
+
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    onStatsUpdate?.(null);
+  }, [onStatsUpdate]);
+
   useEffect(() => {
     const prevActive = prevNekoActiveRef.current;
     prevNekoActiveRef.current = nekoStatus.active;
     if (!prevActive && nekoStatus.active) {
+      activeBumpRef.current += 1;
+      authRetryCountRef.current = 0;
       setStatusMessage('');
       setReconnectNonce((n) => n + 1);
     } else if (prevActive && !nekoStatus.active) {
-      if (iceDisconnectTimerRef.current !== null) {
-        window.clearTimeout(iceDisconnectTimerRef.current);
-        iceDisconnectTimerRef.current = null;
-      }
+      teardownConnection();
       setConnState(nekoStatus.mode === 'demo' ? 'demo' : 'waiting');
       setIceState('idle');
       setHasVideoTrack(false);
       setStatusMessage('');
     }
-  }, [nekoStatus.active, nekoStatus.mode]);
+  }, [nekoStatus.active, nekoStatus.mode, teardownConnection]);
 
   useEffect(() => {
-    if (nekoStatus.active && connState === 'waiting') {
-      setStatusMessage('');
-      setReconnectNonce((n) => n + 1);
+    if (!floatingAddressBarOpen) {
+      setFloatingUrlError(null);
     }
-  }, [nekoStatus.active, connState]);
+  }, [floatingAddressBarOpen]);
 
   useEffect(() => {
     setUrlInput(nekoStatus.currentUrl);
@@ -319,9 +366,17 @@ export function NekoViewport({
       for (const keysym of Array.from(heldKeysymsRef.current.values())) {
         ws.send(JSON.stringify({ event: 'control/keyup', payload: { keysym } }));
       }
+      for (const code of Array.from(heldMouseButtonsRef.current.values())) {
+        ws.send(JSON.stringify({ event: 'control/buttonup', payload: { code } }));
+      }
       heldKeysymsRef.current.clear();
+      heldMouseButtonsRef.current.clear();
       hasNekoControlRef.current = false;
       ws.send(JSON.stringify({ event: 'control/release' }));
+      if (connectedAsControllerRef.current) {
+        connectedAsControllerRef.current = false;
+        setReconnectNonce((n) => n + 1);
+      }
     }
   }, [canControl, connState]);
 
@@ -373,6 +428,7 @@ export function NekoViewport({
         setHasVideoTrack(false);
         setAutoplayMuted(false);
 
+        const bumpAtStart = activeBumpRef.current;
         const [info, iceRes] = await Promise.all([
           api.getNekoSession(roomId),
           api.getIceServers().catch(() => ({
@@ -392,6 +448,11 @@ export function NekoViewport({
         }
 
         if (!info.active || !info.wsPath) {
+          onSyncNekoStatus?.(info.status);
+          if (activeBumpRef.current !== bumpAtStart) {
+            setReconnectNonce((n) => n + 1);
+            return;
+          }
           setConnState('waiting');
           setStatusMessage(
             lang === 'vi'
@@ -413,6 +474,8 @@ export function NekoViewport({
         hasNekoControlRef.current = false;
 
         ws.onopen = () => {
+          if (cancelled || wsRef.current !== ws) return;
+          authRetryCountRef.current = 0;
           setConnState('connected');
           setIceState('connecting');
           setStatusMessage('Đang thiết lập kết nối WebRTC tới trình duyệt...');
@@ -427,7 +490,7 @@ export function NekoViewport({
         ws.onmessage = async (ev) => {
           try {
             const raw = typeof ev.data === 'string' ? ev.data : await (ev.data as Blob).text();
-            if (cancelled) return;
+            if (cancelled || wsRef.current !== ws) return;
             const msg = JSON.parse(raw) as { event?: string; payload?: Record<string, unknown> };
             if (msg.event === 'fauve:neko-demo') {
               setConnState('demo');
@@ -476,16 +539,24 @@ export function NekoViewport({
 
               let pc = pcRef.current;
               if (mustCreateNewPc || !pc) {
-                pcRef.current?.close();
-                pc = new RTCPeerConnection({
+                const oldPc = pcRef.current;
+                if (oldPc) {
+                  oldPc.oniceconnectionstatechange = null;
+                  oldPc.ontrack = null;
+                  oldPc.onicecandidate = null;
+                  oldPc.close();
+                }
+                const nextPc = new RTCPeerConnection({
                   iceServers: resolvedIceServers,
                 });
-                pcRef.current = pc;
+                pc = nextPc;
+                pcRef.current = nextPc;
                 remoteSet = false;
                 setIceState('connecting');
 
-                pc.oniceconnectionstatechange = () => {
-                  const st = pc!.iceConnectionState;
+                nextPc.oniceconnectionstatechange = () => {
+                  if (cancelled || pcRef.current !== nextPc) return;
+                  const st = nextPc.iceConnectionState;
                   if (st === 'connected' || st === 'completed') {
                     if (iceDisconnectTimerRef.current !== null) {
                       window.clearTimeout(iceDisconnectTimerRef.current);
@@ -499,8 +570,8 @@ export function NekoViewport({
                         iceDisconnectTimerRef.current = null;
                         if (
                           !cancelled &&
-                          pcRef.current === pc &&
-                          pc?.iceConnectionState === 'disconnected' &&
+                          pcRef.current === nextPc &&
+                          nextPc.iceConnectionState === 'disconnected' &&
                           nekoActiveRef.current
                         ) {
                           setIceState('failed');
@@ -524,7 +595,8 @@ export function NekoViewport({
                   }
                 };
 
-                pc.ontrack = (trackEv) => {
+                nextPc.ontrack = (trackEv) => {
+                  if (cancelled || pcRef.current !== nextPc) return;
                   preferLowDelay(trackEv.receiver);
                   const videoEl = videoRef.current;
                   if (!videoEl) return;
@@ -548,7 +620,8 @@ export function NekoViewport({
                   });
                 };
 
-                pc.onicecandidate = (iceEv) => {
+                nextPc.onicecandidate = (iceEv) => {
+                  if (cancelled || pcRef.current !== nextPc) return;
                   if (iceEv.candidate && ws.readyState === WebSocket.OPEN) {
                     ws.send(
                       JSON.stringify({
@@ -594,16 +667,24 @@ export function NekoViewport({
         };
 
         ws.onerror = () => {
-          if (!cancelled && nekoActiveRef.current) {
+          if (!cancelled && wsRef.current === ws && nekoActiveRef.current) {
             setConnState('error');
             setIceState('failed');
             setStatusMessage('Không thể kết nối tới Neko container qua proxy.');
           }
         };
 
-        ws.onclose = () => {
-          if (!cancelled && nekoActiveRef.current) {
-            setIceState((prev) => (prev === 'connected' ? 'failed' : prev));
+        ws.onclose = (ev) => {
+          if (cancelled || wsRef.current !== ws) return;
+          if (ev.code === 4403 && nekoActiveRef.current && authRetryCountRef.current < 2) {
+            authRetryCountRef.current += 1;
+            setReconnectNonce((n) => n + 1);
+            return;
+          }
+          if (nekoActiveRef.current) {
+            setIceState((prev) =>
+              prev === 'connected' || prev === 'connecting' ? 'failed' : prev
+            );
           }
         };
       } catch (err: unknown) {
@@ -620,27 +701,9 @@ export function NekoViewport({
 
     return () => {
       cancelled = true;
-      if (iceDisconnectTimerRef.current !== null) {
-        window.clearTimeout(iceDisconnectTimerRef.current);
-        iceDisconnectTimerRef.current = null;
-      }
-      connectedAsControllerRef.current = false;
-      hasNekoControlRef.current = false;
-      myNekoSessionIdRef.current = null;
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        for (const keysym of Array.from(heldKeysymsRef.current.values())) {
-          ws.send(JSON.stringify({ event: 'control/keyup', payload: { keysym } }));
-        }
-      }
-      heldKeysymsRef.current.clear();
-      heldMouseButtonsRef.current.clear();
-      wsRef.current?.close();
-      wsRef.current = null;
-      pcRef.current?.close();
-      pcRef.current = null;
+      teardownConnection();
     };
-  }, [roomId, reconnectNonce]);
+  }, [roomId, reconnectNonce, teardownConnection]);
 
   const sendRawWs = (event: string, payload?: Record<string, unknown>) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -760,7 +823,7 @@ export function NekoViewport({
         await sleep(10);
         sendRawWs('control/keyup', { keysym: 0xff0d });
         if (Date.now() - lastTouchTsRef.current > 700) {
-          surfaceRef.current?.focus();
+          (imeInputRef.current ?? surfaceRef.current)?.focus();
         }
       });
     }
@@ -827,13 +890,14 @@ export function NekoViewport({
 
   const handleSubmitUrl = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFloatingUrlError(null);
     try {
       await navigateInternal(urlInput);
       (document.activeElement as HTMLElement | null)?.blur?.();
       window.scrollTo(0, 0);
       onCloseFloatingAddressBar?.();
     } catch (err: unknown) {
-      setStatusMessage(err instanceof Error ? err.message : 'URL bị từ chối.');
+      setFloatingUrlError(err instanceof Error ? err.message : 'URL bị từ chối.');
     }
   };
 
@@ -1130,7 +1194,7 @@ export function NekoViewport({
             const touch = e.changedTouches[0];
             const pt = touch ? mapPointerToScreen(touch.clientX, touch.clientY) : null;
             enqueueInput(async () => {
-              if (!interactive) return;
+              if (!interactiveRef.current) return;
               if (!hasNekoControlRef.current) {
                 sendRawWs('control/request');
                 hasNekoControlRef.current = true;
@@ -1357,7 +1421,10 @@ export function NekoViewport({
             <input
               type="text"
               value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
+              onChange={(e) => {
+                setUrlInput(e.target.value);
+                if (floatingUrlError) setFloatingUrlError(null);
+              }}
               placeholder="Nhập URL hoặc từ khóa..."
               autoFocus
               className="min-h-[36px] flex-1 rounded-[12px] bg-[var(--media-fill)] px-3 py-2 text-[16px] text-[var(--media-label)] placeholder:text-[var(--media-label-2)] hover:bg-[var(--media-fill-hover)] focus:outline-none lg:text-xs"
@@ -1374,6 +1441,7 @@ export function NekoViewport({
               onClick={() => {
                 (document.activeElement as HTMLElement | null)?.blur?.();
                 window.scrollTo(0, 0);
+                setFloatingUrlError(null);
                 onCloseFloatingAddressBar?.();
               }}
               className="hud-btn"
@@ -1381,6 +1449,11 @@ export function NekoViewport({
               <X className="h-4 w-4" />
             </button>
           </form>
+          {floatingUrlError && (
+            <p className="mt-1.5 px-2 text-xs font-medium text-[var(--media-red)]">
+              {floatingUrlError}
+            </p>
+          )}
         </div>
       )}
 

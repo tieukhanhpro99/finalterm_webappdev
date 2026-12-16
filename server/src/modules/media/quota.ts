@@ -43,6 +43,16 @@ export class QuotaManager {
     return { ok: true, usedBytes, inFlightBytes: inFlightBytes + reserveBytes };
   }
 
+  adjustReservation(userId: string, oldBytes: number, newBytes: number): void {
+    const current = this.inFlightByUser.get(userId) ?? 0;
+    const next = Math.max(0, current - Math.max(0, oldBytes) + Math.max(0, newBytes));
+    if (next === 0) {
+      this.inFlightByUser.delete(userId);
+    } else {
+      this.inFlightByUser.set(userId, next);
+    }
+  }
+
   release(userId: string, reservedBytes: number): void {
     if (reservedBytes <= 0) return;
     const current = this.inFlightByUser.get(userId) ?? 0;

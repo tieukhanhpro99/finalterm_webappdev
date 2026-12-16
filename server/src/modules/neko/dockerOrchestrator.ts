@@ -75,6 +75,7 @@ export class DockerNekoOrchestrator {
     string,
     Promise<{ ok: true; container: ManagedNekoContainer } | { ok: false; error: string }>
   >();
+  private cancelledRooms = new Set<string>();
 
   constructor(
     private readonly config: ServerConfig,
@@ -154,6 +155,7 @@ export class DockerNekoOrchestrator {
       return pending;
     }
 
+    this.cancelledRooms.delete(roomId);
     const promise = this.startRoomContainerInternal(roomId, diskKey).finally(() => {
       this.inFlightByRoom.delete(roomId);
     });
@@ -302,10 +304,25 @@ export class DockerNekoOrchestrator {
         };
       }
 
+      if (this.cancelledRooms.has(roomId)) {
+        await dockerRequest({
+          socketPath: this.config.dockerSocketPath,
+          method: 'POST',
+          path: `/containers/${encodeURIComponent(containerId)}/stop?t=4`,
+        }).catch(() => {});
+        await dockerRequest({
+          socketPath: this.config.dockerSocketPath,
+          method: 'DELETE',
+          path: `/containers/${encodeURIComponent(containerId)}?force=true`,
+        }).catch(() => {});
+        this.usedPorts.delete(port);
+        return { ok: false, error: 'Phiên trình duyệt đã bị hủy.' };
+      }
+
       const internalUrl = `http://${containerName}:8080`;
       const deadline = Date.now() + 25_000;
       let healthy = false;
-      while (Date.now() < deadline) {
+      while (Date.now() < deadline && !this.cancelledRooms.has(roomId)) {
         try {
           const res = await fetch(`${internalUrl}/health`, {
             signal: AbortSignal.timeout(2500),
@@ -318,6 +335,21 @@ export class DockerNekoOrchestrator {
           // wait and retry
         }
         await new Promise((r) => setTimeout(r, 350));
+      }
+
+      if (this.cancelledRooms.has(roomId)) {
+        await dockerRequest({
+          socketPath: this.config.dockerSocketPath,
+          method: 'POST',
+          path: `/containers/${encodeURIComponent(containerId)}/stop?t=4`,
+        }).catch(() => {});
+        await dockerRequest({
+          socketPath: this.config.dockerSocketPath,
+          method: 'DELETE',
+          path: `/containers/${encodeURIComponent(containerId)}?force=true`,
+        }).catch(() => {});
+        this.usedPorts.delete(port);
+        return { ok: false, error: 'Phiên trình duyệt đã bị hủy.' };
       }
 
       if (!healthy) {
@@ -355,39 +387,52 @@ export class DockerNekoOrchestrator {
   }
 
   async stopRoomContainer(roomId: string, graceSeconds = 8): Promise<void> {
-    const existing = this.byRoom.get(roomId);
-    if (!existing) return;
-
+    this.cancelledRooms.add(roomId);
     try {
-      if (fs.existsSync(this.config.dockerSocketPath)) {
-        // Graceful SIGTERM stop first so Chrome flushes Cookies/History/Sessions to disk
-        await dockerRequest({
-          socketPath: this.config.dockerSocketPath,
-          method: 'POST',
-          path: `/containers/${encodeURIComponent(existing.containerId)}/stop?t=${graceSeconds}`,
-        }).catch(() => {});
+      const inFlight = this.inFlightByRoom.get(roomId);
+      if (inFlight) {
+        await inFlight.catch(() => {});
+      }
 
-        await dockerRequest({
-          socketPath: this.config.dockerSocketPath,
-          method: 'DELETE',
-          path: `/containers/${encodeURIComponent(existing.containerId)}?force=true`,
-        }).catch(() => {});
+      const existing = this.byRoom.get(roomId);
+      if (!existing) return;
 
-        const existingProfileDir = path.join(this.paths.profilesDir, existing.diskKey);
-        this.cleanProfileLocks(
-          this.config.nekoImage.toLowerCase().includes('google-chrome')
-            ? path.join(existingProfileDir, 'chrome')
-            : existingProfileDir
-        );
+      try {
+        if (fs.existsSync(this.config.dockerSocketPath)) {
+          // Graceful SIGTERM stop first so Chrome flushes Cookies/History/Sessions to disk
+          await dockerRequest({
+            socketPath: this.config.dockerSocketPath,
+            method: 'POST',
+            path: `/containers/${encodeURIComponent(existing.containerId)}/stop?t=${graceSeconds}`,
+          }).catch(() => {});
+
+          await dockerRequest({
+            socketPath: this.config.dockerSocketPath,
+            method: 'DELETE',
+            path: `/containers/${encodeURIComponent(existing.containerId)}?force=true`,
+          }).catch(() => {});
+
+          const existingProfileDir = path.join(this.paths.profilesDir, existing.diskKey);
+          this.cleanProfileLocks(
+            this.config.nekoImage.toLowerCase().includes('google-chrome')
+              ? path.join(existingProfileDir, 'chrome')
+              : existingProfileDir
+          );
+        }
+      } finally {
+        this.byRoom.delete(roomId);
+        this.usedPorts.delete(existing.port);
       }
     } finally {
-      this.byRoom.delete(roomId);
-      this.usedPorts.delete(existing.port);
+      this.cancelledRooms.delete(roomId);
     }
   }
 
   async stopAll(): Promise<void> {
-    const rooms = Array.from(this.byRoom.keys());
-    await Promise.allSettled(rooms.map((roomId) => this.stopRoomContainer(roomId, 4)));
+    const rooms = new Set<string>([
+      ...this.byRoom.keys(),
+      ...this.inFlightByRoom.keys(),
+    ]);
+    await Promise.allSettled(Array.from(rooms).map((roomId) => this.stopRoomContainer(roomId, 4)));
   }
 }

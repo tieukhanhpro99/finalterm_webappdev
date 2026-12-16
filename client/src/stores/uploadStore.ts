@@ -58,6 +58,21 @@ function loadTusPointer(key: string): string | null {
   }
 }
 
+function clearAllTusPointers(): void {
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith('fauve_tus:')) toRemove.push(k);
+    }
+    for (const k of toRemove) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function clearTusPointer(key: string): void {
   try {
     window.localStorage.removeItem(key);
@@ -332,7 +347,16 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
           }).catch(() => {});
           set((s) => ({
             items: s.items.map((i) =>
-              i.id === id ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') } : i
+              i.id === id
+                ? {
+                    ...i,
+                    status: 'cancelled',
+                    tusLocation: undefined,
+                    uploadedOffset: 0,
+                    progress: 0,
+                    error: tStatic('uploadCancelled'),
+                  }
+                : i
             ),
           }));
           processQueue();
@@ -494,7 +518,16 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
           }).catch(() => {});
           set((s) => ({
             items: s.items.map((i) =>
-              i.id === id ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') } : i
+              i.id === id
+                ? {
+                    ...i,
+                    status: 'cancelled',
+                    tusLocation: undefined,
+                    uploadedOffset: 0,
+                    progress: 0,
+                    error: tStatic('uploadCancelled'),
+                  }
+                : i
             ),
           }));
         }
@@ -506,6 +539,18 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         set((s) => ({
           items: s.items.map((i) =>
             i.id === id ? { ...i, status: 'error', error: res.error } : i
+          ),
+        }));
+        processQueue();
+        return;
+      }
+
+      if (!Number.isFinite(res.newOffset) || res.newOffset <= offset) {
+        set((s) => ({
+          items: s.items.map((i) =>
+            i.id === id
+              ? { ...i, status: 'error', error: tStatic('uploadResumeFailed') }
+              : i
           ),
         }));
         processQueue();
@@ -667,7 +712,14 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         set((s) => ({
           items: s.items.map((i) =>
             i.id === id
-              ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') }
+              ? {
+                  ...i,
+                  status: 'cancelled',
+                  tusLocation: undefined,
+                  uploadedOffset: 0,
+                  progress: 0,
+                  error: tStatic('uploadCancelled'),
+                }
               : i
           ),
         }));
@@ -719,6 +771,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         if (xhr) xhr.abort();
         URL.revokeObjectURL(item.localPreviewUrl);
       }
+      clearAllTusPointers();
       set({ items: [] });
     },
   };

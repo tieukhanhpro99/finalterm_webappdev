@@ -77,7 +77,7 @@ export function detectMagicMediaType(
     header[1] === 0x4b &&
     header[2] === 0x03 &&
     header[3] === 0x04 &&
-    OOXML_TYPES[ext]
+    Object.hasOwn(OOXML_TYPES, ext)
   ) {
     return {
       kind: 'document',
@@ -97,7 +97,7 @@ export function detectMagicMediaType(
     header[5] === 0xb1 &&
     header[6] === 0x1a &&
     header[7] === 0xe1 &&
-    OLE2_TYPES[ext]
+    Object.hasOwn(OLE2_TYPES, ext)
   ) {
     return {
       kind: 'document',
@@ -115,9 +115,33 @@ export async function inspectFileMagicBytes(
 ): Promise<DetectedMediaType | null> {
   const fd = await fs.promises.open(filePath, 'r');
   try {
+    const stat = await fd.stat();
     const buf = Buffer.alloc(16);
     const { bytesRead } = await fd.read(buf, 0, 16, 0);
-    return detectMagicMediaType(buf.subarray(0, bytesRead), filenameHint);
+    const detected = detectMagicMediaType(buf.subarray(0, bytesRead), filenameHint);
+    if (!detected) return null;
+
+    if (
+      detected.kind === 'document' &&
+      (detected.ext === 'pptx' || detected.ext === 'docx' || detected.ext === 'xlsx')
+    ) {
+      const marker = Buffer.from('[Content_Types].xml', 'ascii');
+      const windowSize = Math.min(stat.size, 64 * 1024);
+      const headBuf = Buffer.alloc(windowSize);
+      const { bytesRead: headRead } = await fd.read(headBuf, 0, windowSize, 0);
+      let hasContentTypes = headBuf.subarray(0, headRead).includes(marker);
+      if (!hasContentTypes && stat.size > windowSize) {
+        const tailOffset = Math.max(0, stat.size - windowSize);
+        const tailBuf = Buffer.alloc(windowSize);
+        const { bytesRead: tailRead } = await fd.read(tailBuf, 0, windowSize, tailOffset);
+        hasContentTypes = tailBuf.subarray(0, tailRead).includes(marker);
+      }
+      if (!hasContentTypes) {
+        return null;
+      }
+    }
+
+    return detected;
   } finally {
     await fd.close();
   }

@@ -35,6 +35,8 @@ export function useRoomCall(params: {
   const localStreamRef = useRef<MediaStream | null>(null);
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
+  const makingOfferRef = useRef<Map<string, boolean>>(new Map());
   const joinedRef = useRef(false);
   const joiningRef = useRef(false);
   const mountedRef = useRef(true);
@@ -80,6 +82,8 @@ export function useRoomCall(params: {
       pcsRef.current.delete(memberKey);
     }
     pendingIceRef.current.delete(memberKey);
+    remoteStreamsRef.current.delete(memberKey);
+    makingOfferRef.current.delete(memberKey);
     setPeerStreams((prev) => {
       if (!prev[memberKey]) return prev;
       const next = { ...prev };
@@ -106,6 +110,7 @@ export function useRoomCall(params: {
       }
 
       pc.onicecandidate = (ev) => {
+        if (pcsRef.current.get(peerKey) !== pc) return;
         if (ev.candidate) {
           socket.emit('call:signal', {
             roomId,
@@ -117,15 +122,26 @@ export function useRoomCall(params: {
       };
 
       pc.ontrack = (ev) => {
+        if (pcsRef.current.get(peerKey) !== pc) return;
+        let accum = remoteStreamsRef.current.get(peerKey);
+        if (!accum) {
+          accum = new MediaStream();
+          remoteStreamsRef.current.set(peerKey, accum);
+        }
         const sourceTracks = ev.streams[0]?.getTracks() ?? [ev.track];
-        const remoteStream = new MediaStream(sourceTracks);
+        for (const track of sourceTracks) {
+          if (!accum.getTracks().some((t) => t.id === track.id)) {
+            accum.addTrack(track);
+          }
+        }
         setPeerStreams((prev) => ({
           ...prev,
-          [peerKey]: remoteStream,
+          [peerKey]: new MediaStream(accum.getTracks()),
         }));
       };
 
       pc.onconnectionstatechange = () => {
+        if (pcsRef.current.get(peerKey) !== pc) return;
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
           closePeer(peerKey);
         }
@@ -137,19 +153,29 @@ export function useRoomCall(params: {
   );
 
   const renegotiateWithPeer = useCallback(
-    async (peerKey: string) => {
+    async (peerKey: string, opts?: { reset?: boolean }) => {
       const pc = createPeerConnection(peerKey);
+      makingOfferRef.current.set(peerKey, true);
       try {
         const offer = await pc.createOffer();
+        if (pcsRef.current.get(peerKey) !== pc) return;
         await pc.setLocalDescription(offer);
+        if (pcsRef.current.get(peerKey) !== pc) return;
+        const desc = pc.localDescription ?? offer;
         socket.emit('call:signal', {
           roomId,
           toMemberKey: peerKey,
           signalType: 'offer',
-          data: offer,
+          data: {
+            type: desc.type,
+            sdp: desc.sdp,
+            ...(opts?.reset ? { reset: true } : {}),
+          },
         });
       } catch {
         // ignore negotiation errors during teardown
+      } finally {
+        makingOfferRef.current.set(peerKey, false);
       }
     },
     [createPeerConnection, socket, roomId]
@@ -190,11 +216,26 @@ export function useRoomCall(params: {
     }) => {
       if (!joinedRef.current) return;
       const { fromMemberKey, signalType, data } = payload;
-      const pc = createPeerConnection(fromMemberKey);
 
       try {
         if (signalType === 'offer') {
-          await pc.setRemoteDescription(new RTCSessionDescription(data as RTCSessionDescriptionInit));
+          const offerObj = data as RTCSessionDescriptionInit & { reset?: boolean };
+          if (offerObj.reset) {
+            closePeer(fromMemberKey);
+          }
+          const pc = createPeerConnection(fromMemberKey);
+          const isPolite = myMemberKey > fromMemberKey;
+          const offerCollision =
+            Boolean(makingOfferRef.current.get(fromMemberKey)) || pc.signalingState !== 'stable';
+          if (!offerObj.reset && offerCollision) {
+            if (!isPolite) {
+              return;
+            }
+            await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+          }
+          await pc.setRemoteDescription(
+            new RTCSessionDescription({ type: offerObj.type, sdp: offerObj.sdp })
+          );
           const pending = pendingIceRef.current.get(fromMemberKey) ?? [];
           pendingIceRef.current.delete(fromMemberKey);
           for (const cand of pending) {
@@ -209,6 +250,8 @@ export function useRoomCall(params: {
             data: answer,
           });
         } else if (signalType === 'answer') {
+          const pc = pcsRef.current.get(fromMemberKey);
+          if (!pc) return;
           await pc.setRemoteDescription(new RTCSessionDescription(data as RTCSessionDescriptionInit));
           const pending = pendingIceRef.current.get(fromMemberKey) ?? [];
           pendingIceRef.current.delete(fromMemberKey);
@@ -216,7 +259,8 @@ export function useRoomCall(params: {
             await pc.addIceCandidate(cand).catch(() => {});
           }
         } else if (signalType === 'ice' && data) {
-          if (pc.remoteDescription) {
+          const pc = pcsRef.current.get(fromMemberKey);
+          if (pc && pc.remoteDescription) {
             await pc.addIceCandidate(data as RTCIceCandidateInit).catch(() => {});
           } else {
             const list = pendingIceRef.current.get(fromMemberKey) ?? [];
@@ -233,7 +277,7 @@ export function useRoomCall(params: {
     return () => {
       socket.off('call:signal', onSignal);
     };
-  }, [socket, roomId, createPeerConnection]);
+  }, [socket, roomId, myMemberKey, createPeerConnection, closePeer]);
 
   // Re-join active call after Socket.IO reconnect + room:join ack
   useEffect(() => {
@@ -246,12 +290,23 @@ export function useRoomCall(params: {
     for (const key of Array.from(pcsRef.current.keys())) {
       closePeer(key);
     }
-    socket.emit('call:join', {
-      roomId,
-      audioEnabled: audioEnabledRef.current,
-      videoEnabled: videoEnabledRef.current,
-    });
-  }, [roomJoinSeq, roomId, socket, closePeer]);
+    socket.emit(
+      'call:join',
+      {
+        roomId,
+        audioEnabled: audioEnabledRef.current,
+        videoEnabled: videoEnabledRef.current,
+      },
+      (ack) => {
+        if (!mountedRef.current || !joinedRef.current || !ack?.ok || !ack.data) return;
+        for (const p of ack.data) {
+          if (p.memberKey !== myMemberKey) {
+            void renegotiateWithPeer(p.memberKey, { reset: true });
+          }
+        }
+      }
+    );
+  }, [roomJoinSeq, roomId, myMemberKey, socket, closePeer, renegotiateWithPeer]);
 
   const leaveCall = useCallback(() => {
     joinedRef.current = false;

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,6 +7,58 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+
+function runProcessGroup(cmd: string, args: string[], timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stderrChunks: Buffer[] = [];
+    let stderrBytes = 0;
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      if (child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          child.kill('SIGKILL');
+        }
+      }
+      reject(new Error(`Process timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderrBytes < 65536) {
+        stderrChunks.push(chunk);
+        stderrBytes += chunk.length;
+      }
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      if (code === 0) {
+        resolve();
+      } else {
+        const stderrText = Buffer.concat(stderrChunks).toString('utf8').slice(0, 1000);
+        reject(new Error(`Process exited with code ${code}: ${stderrText}`));
+      }
+    });
+  });
+}
 
 export interface ConvertDocumentParams {
   inputPath: string;
@@ -58,7 +110,18 @@ export async function convertDocumentToPageImages(
     const { inputPath, ext, outDir, maxPages } = params;
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `fauve-doc-${crypto.randomUUID().slice(0, 8)}-`));
     const loProfileDir = path.join(workDir, 'lo-profile');
-    fs.mkdirSync(loProfileDir, { recursive: true });
+    const loUserDir = path.join(loProfileDir, 'user');
+    fs.mkdirSync(loUserDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(loUserDir, 'registrymodifications.xcu'),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry">
+  <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+  <item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>1</value></prop></item>
+  <item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>
+</oor:items>\n`,
+      'utf8'
+    );
     fs.mkdirSync(outDir, { recursive: true });
 
     try {
@@ -66,7 +129,7 @@ export async function convertDocumentToPageImages(
 
       if (ext.toLowerCase() !== 'pdf') {
         try {
-          await execFileAsync(
+          await runProcessGroup(
             'soffice',
             [
               '--headless',
@@ -80,7 +143,7 @@ export async function convertDocumentToPageImages(
               workDir,
               inputPath,
             ],
-            { timeout: 90_000, maxBuffer: 8 * 1024 * 1024 }
+            90_000
           );
         } catch (err: unknown) {
           console.error('[documentConverter] LibreOffice conversion error:', err);

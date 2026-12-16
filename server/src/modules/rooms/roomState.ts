@@ -207,6 +207,9 @@ export class RoomRuntimeCoordinator {
   }
 
   leaveCallBySocket(roomId: string, memberKey: string, socketId: string): CallParticipant[] | null {
+    if (!this.callParticipantsByRoom.get(roomId)?.has(memberKey)) {
+      return null;
+    }
     const sockMap = this.callSocketsByRoom.get(roomId);
     const ownerSocket = sockMap?.get(memberKey);
     if (ownerSocket && ownerSocket !== socketId) {
@@ -270,6 +273,14 @@ export class RoomRuntimeCoordinator {
   closeNekoSocketsByRoomMember(roomId: string, memberKey: string): void {
     for (const entry of Array.from(this.nekoSockets)) {
       if (entry.roomId === roomId && entry.memberKey === memberKey) {
+        entry.close();
+      }
+    }
+  }
+
+  closeNekoSocketsByRoom(roomId: string): void {
+    for (const entry of Array.from(this.nekoSockets)) {
+      if (entry.roomId === roomId) {
         entry.close();
       }
     }

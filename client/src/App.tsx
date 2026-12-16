@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useAuthStore } from './stores/authStore.js';
+import { resetFauveSocket } from './lib/socket.js';
 import { AuthPage } from './pages/AuthPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { AppDialogHost } from './components/AppDialogHost.js';
@@ -97,10 +98,16 @@ export function App() {
           onBack={backToDashboard}
           onRequireGuestJoin={(code) => {
             if (session.role === 'guest') {
+              resetFauveSocket();
               useAuthStore.setState({ session: null });
+              const url = new URL(window.location.href);
+              url.searchParams.delete('room');
+              window.history.replaceState({}, '', url.toString());
+              setPendingJoinCode(code);
+              setActiveRoomCode(null);
+            } else {
+              backToDashboard();
             }
-            setPendingJoinCode(code);
-            setActiveRoomCode(null);
           }}
         />
       );

@@ -152,7 +152,11 @@ export function registerAnnotationRoutes(
     }
 
     const category = normalizeCategory(req.body?.category);
-    const mediaId = req.body?.mediaId ?? null;
+    const rawMediaId = req.body?.mediaId;
+    if (rawMediaId !== undefined && rawMediaId !== null && typeof rawMediaId !== 'string') {
+      return reply.code(400).send({ error: 'Mã media không hợp lệ.' });
+    }
+    const mediaId = rawMediaId ?? null;
     if (mediaId) {
       const asset = db
         .prepare(`SELECT id FROM media_assets WHERE id = ? AND room_id = ?`)

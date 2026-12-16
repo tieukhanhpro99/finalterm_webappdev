@@ -228,16 +228,19 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
           joinedRoomId = roomSnapshot.room.id;
           socket.emit('room:join', { roomId: roomSnapshot.room.id }, (ack) => {
             if (!active) return;
-            if (ack?.ok && ack.data) {
-              setSnapshot(ack.data);
-              setRoomJoinSeq((n) => n + 1);
-              if (session?.memberKey) {
-                void cacheAnnotationsForOffline(
-                  session.memberKey,
-                  ack.data.room.id,
-                  ack.data.annotations
-                );
-              }
+            if (!ack?.ok || !ack.data) {
+              setConnected(false);
+              setError(ack?.error ?? t('roomLoadFailed'));
+              return;
+            }
+            setSnapshot(ack.data);
+            setRoomJoinSeq((n) => n + 1);
+            if (session?.memberKey) {
+              void cacheAnnotationsForOffline(
+                session.memberKey,
+                ack.data.room.id,
+                ack.data.annotations
+              );
             }
           });
         };
@@ -541,10 +544,8 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
     if (!opts.isDetached) {
       socket.emit('draw:clear-live', { roomId });
     }
-    void cacheAnnotationsForOffline(session.memberKey, roomId, [
-      annotation,
-      ...snapshot.annotations,
-    ]);
+    const nextAnns = useRoomStore.getState().snapshot?.annotations ?? [];
+    void cacheAnnotationsForOffline(session.memberKey, roomId, nextAnns);
     return annotation;
   };
 
@@ -892,6 +893,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
             onJumpAnnotation={handleJumpAnnotation}
             onNavigateNeko={handleNavigateNeko}
             onStopNeko={handleStopNeko}
+            onSyncNekoStatus={setNekoStatus}
             onOpenFiles={() => {
               setPanelHidden(false);
               setDrawerTab('media');

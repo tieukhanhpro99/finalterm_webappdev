@@ -78,6 +78,7 @@ export function clearOfflineSessionHint(): void {
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 const annotationCacheSeq = new Map<string, number>();
+let cacheEpoch = 0;
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
@@ -137,15 +138,22 @@ async function fetchPreviewAsDataUrl(previewUrl: string): Promise<string | null>
 
 export async function cacheRoomForOffline(ownerKey: string, room: RoomSummary): Promise<void> {
   if (!ownerKey) return;
+  const startEpoch = cacheEpoch;
   try {
     const db = await openDb();
-    const tx = db.transaction('rooms', 'readwrite');
-    tx.objectStore('rooms').put({
-      cacheKey: makeOfflineCacheKey(ownerKey, room.id),
-      ownerKey,
-      room,
-      updatedAt: Date.now(),
-    } satisfies CachedRoomRecord);
+    if (cacheEpoch !== startEpoch) return;
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction('rooms', 'readwrite');
+      tx.objectStore('rooms').put({
+        cacheKey: makeOfflineCacheKey(ownerKey, room.id),
+        ownerKey,
+        room,
+        updatedAt: Date.now(),
+      } satisfies CachedRoomRecord);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
   } catch {
     // ignore IndexedDB errors in restricted contexts
   }
@@ -157,6 +165,7 @@ export async function cacheAnnotationsForOffline(
   annotations: SavedAnnotation[]
 ): Promise<void> {
   if (!ownerKey) return;
+  const startEpoch = cacheEpoch;
   const seqKey = makeOfflineCacheKey(ownerKey, roomId);
   const seq = (annotationCacheSeq.get(seqKey) ?? 0) + 1;
   annotationCacheSeq.set(seqKey, seq);
@@ -171,6 +180,9 @@ export async function cacheAnnotationsForOffline(
 
     const enriched: CachedAnnotationRecord[] = [];
     for (const ann of annotations) {
+      if (cacheEpoch !== startEpoch || annotationCacheSeq.get(seqKey) !== seq) {
+        return;
+      }
       let dataUrl = existingPreviewMap.get(ann.id) ?? null;
       if (!dataUrl && ann.previewUrl) {
         dataUrl = await fetchPreviewAsDataUrl(ann.previewUrl);
@@ -186,22 +198,27 @@ export async function cacheAnnotationsForOffline(
       });
     }
 
-    if (annotationCacheSeq.get(seqKey) !== seq) {
-      return; // A newer annotation cache write supersedes this one
+    if (cacheEpoch !== startEpoch || annotationCacheSeq.get(seqKey) !== seq) {
+      return; // A newer write, room deletion, or logout clear supersedes this one
     }
 
-    const tx = db.transaction('annotations', 'readwrite');
-    const store = tx.objectStore('annotations');
-    const index = store.index('by_owner_room');
-    const existingKeysReq = index.getAllKeys([ownerKey, roomId]);
-    existingKeysReq.onsuccess = () => {
-      for (const key of existingKeysReq.result) {
-        store.delete(key);
-      }
-      for (const rec of enriched) {
-        store.put(rec);
-      }
-    };
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction('annotations', 'readwrite');
+      const store = tx.objectStore('annotations');
+      const index = store.index('by_owner_room');
+      const existingKeysReq = index.getAllKeys([ownerKey, roomId]);
+      existingKeysReq.onsuccess = () => {
+        for (const key of existingKeysReq.result) {
+          store.delete(key);
+        }
+        for (const rec of enriched) {
+          store.put(rec);
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
   } catch {
     // ignore
   }
@@ -270,6 +287,8 @@ export async function removeRoomFromOfflineCache(
   roomId: string
 ): Promise<void> {
   if (!ownerKey || !roomId) return;
+  const seqKey = makeOfflineCacheKey(ownerKey, roomId);
+  annotationCacheSeq.set(seqKey, (annotationCacheSeq.get(seqKey) ?? 0) + 1);
   try {
     if (typeof indexedDB === 'undefined') return;
     const db = await openDb();
@@ -291,6 +310,7 @@ export async function removeRoomFromOfflineCache(
 }
 
 export async function clearOfflineCache(ownerKey?: string): Promise<void> {
+  cacheEpoch += 1;
   try {
     if (typeof indexedDB !== 'undefined') {
       if (!ownerKey) {

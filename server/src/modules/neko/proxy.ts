@@ -32,6 +32,7 @@ import {
   releaseNekoSession,
 } from './profileManager.js';
 import { validateExternalBrowserUrl } from '../../utils/ssrfGuard.js';
+import { isAllowedWsOrigin } from '../../utils/wsOrigin.js';
 
 export function registerNekoRoutes(
   fastify: FastifyInstance,
@@ -95,7 +96,7 @@ export function registerNekoRoutes(
     }
   );
 
-  fastify.post<{ Params: { roomId: string }; Body: { url?: string } }>(
+  fastify.post<{ Params: { roomId: string }; Body: { url?: unknown } }>(
     '/api/rooms/:roomId/neko/navigate',
     async (req, reply) => {
       const session = requireSession(db, req, reply);
@@ -108,7 +109,10 @@ export function registerNekoRoutes(
         return reply.code(403).send({ error: 'Bạn chưa được cấp quyền điều khiển trình duyệt.' });
       }
 
-      const check = validateExternalBrowserUrl(req.body?.url ?? '');
+      if (typeof req.body?.url !== 'string') {
+        return reply.code(400).send({ error: 'URL không hợp lệ.' });
+      }
+      const check = validateExternalBrowserUrl(req.body.url);
       if (!check.ok || !check.url) {
         return reply.code(400).send({ error: check.error });
       }
@@ -167,8 +171,8 @@ export function registerNekoRoutes(
 
       const diskKey = getRoomBrowserDiskKey(roomId);
       const profileDir = path.join(paths.profilesDir, diskKey);
-      fs.rmSync(profileDir, { recursive: true, force: true });
-      fs.mkdirSync(profileDir, { recursive: true });
+      await fs.promises.rm(profileDir, { recursive: true, force: true });
+      await fs.promises.mkdir(profileDir, { recursive: true });
       return reply.send({ ok: true, diskKey });
     }
   );
@@ -180,6 +184,12 @@ export function registerNekoRoutes(
     const pathname = (req.url ?? '').split('?')[0];
     const match = /^\/api\/rooms\/([^/]+)\/neko\/ws$/.exec(pathname);
     if (!match) return; // Let Socket.IO handle /socket.io
+
+    if (!isAllowedWsOrigin(req.headers.origin, req.headers.host, config.publicOrigin)) {
+      netSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      netSocket.destroy();
+      return;
+    }
 
     let roomId: string;
     try {
@@ -281,6 +291,7 @@ export function registerNekoRoutes(
                 headers: {
                   Authorization: `Bearer ${nekoToken}`,
                 },
+                signal: AbortSignal.timeout(5000),
               });
               if (res.ok) {
                 isCurrentHost = true;
@@ -301,20 +312,27 @@ export function registerNekoRoutes(
         return inFlightClaim;
       };
 
+      const MAX_PENDING_MESSAGES = 64;
+
       const handleClientMessage = (data: WebSocket.RawData, isBinary: boolean) => {
         if (!isSessionActive(db, session.sessionId) || !hasRoomAccess(db, session, roomId)) {
           registeredSocket.close();
           return;
         }
         if (!upstream || upstream.readyState !== WebSocket.OPEN) {
+          if (pendingClientMessages.length >= MAX_PENDING_MESSAGES) {
+            pendingClientMessages.shift();
+          }
           pendingClientMessages.push({ data, isBinary });
           return;
         }
         let parsedEvent: string | undefined;
         try {
           const text = typeof data === 'string' ? data : data.toString('utf8');
-          const parsed = JSON.parse(text) as { event?: string };
-          parsedEvent = parsed.event;
+          const parsed = JSON.parse(text) as unknown;
+          if (parsed && typeof parsed === 'object' && typeof (parsed as { event?: unknown }).event === 'string') {
+            parsedEvent = (parsed as { event: string }).event;
+          }
         } catch {
           const latestPerms = getMemberPermissions(db, roomId, session);
           if (!latestPerms.canControl && isBinary) {
@@ -323,7 +341,7 @@ export function registerNekoRoutes(
         }
 
         const isPrivilegedPrefix =
-          parsedEvent &&
+          parsedEvent !== undefined &&
           (parsedEvent.startsWith('control/') ||
             parsedEvent.startsWith('screen/') ||
             parsedEvent.startsWith('keyboard/') ||
@@ -369,7 +387,11 @@ export function registerNekoRoutes(
       };
 
       socket.on('message', (data, isBinary) => {
-        handleClientMessage(data, isBinary);
+        try {
+          handleClientMessage(data, isBinary);
+        } catch (err) {
+          console.error('[neko proxy client message]', err);
+        }
       });
 
       socket.on('close', () => {
@@ -392,6 +414,7 @@ export function registerNekoRoutes(
               username: session.displayName,
               password: nekoPassword,
             }),
+            signal: AbortSignal.timeout(5000),
           });
           if (!loginRes.ok) {
             if (socket.readyState === WebSocket.OPEN) {
@@ -413,10 +436,13 @@ export function registerNekoRoutes(
           );
 
           upstream.on('open', () => {
-            while (pendingClientMessages.length > 0) {
-              const queued = pendingClientMessages.shift();
-              if (queued !== undefined) {
+            const batch = pendingClientMessages.splice(0);
+            for (const queued of batch) {
+              if (closedByClient || !upstream || upstream.readyState !== WebSocket.OPEN) break;
+              try {
                 handleClientMessage(queued.data, queued.isBinary);
+              } catch (err) {
+                console.error('[neko proxy queued message]', err);
               }
             }
           });

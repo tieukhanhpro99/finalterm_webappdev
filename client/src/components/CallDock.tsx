@@ -30,7 +30,11 @@ function PeerMediaElement({
 
   useEffect(() => {
     const el = mediaRef.current;
-    if (!el || !peer.stream) return;
+    if (!el) return;
+    if (!peer.stream) {
+      el.srcObject = null;
+      return;
+    }
     el.srcObject = peer.stream;
     void el.play().catch(() => {});
   }, [peer.stream, showVideo]);

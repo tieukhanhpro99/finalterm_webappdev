@@ -181,11 +181,19 @@ export function AnnotationCanvas({
 
   // Laser trails keyed by memberKey ('local' for own pointer)
   const laserTrailsRef = useRef<Map<string, LaserTrailPoint[]>>(new Map());
+  const lastRemoteLaserRef = useRef<Map<string, LaserPayload>>(new Map());
 
   // Sync incoming remote lasers into trail map
   useEffect(() => {
     const now = Date.now();
+    for (const key of Array.from(lastRemoteLaserRef.current.keys())) {
+      if (!(key in remoteLasers)) {
+        lastRemoteLaserRef.current.delete(key);
+      }
+    }
     for (const [key, payload] of Object.entries(remoteLasers)) {
+      if (lastRemoteLaserRef.current.get(key) === payload) continue;
+      lastRemoteLaserRef.current.set(key, payload);
       const trail = laserTrailsRef.current.get(key) ?? [];
       trail.push({
         x: payload.x,
@@ -471,8 +479,8 @@ export function AnnotationCanvas({
                 }}
                 style={{
                   left: `${Math.max(14, x)}px`,
-                  top: `${Math.max(14, y)}px`,
-                  transform: 'translate(-50%, -115%)',
+                  top: `${Math.max(8, y)}px`,
+                  transform: y < 32 ? 'translate(-50%, 15%)' : 'translate(-50%, -115%)',
                 }}
                 title={`${ann.authorName}: ${ann.message}`}
                 aria-label={`${ann.authorName}: ${ann.message}`}

@@ -28,7 +28,7 @@ import {
 } from './session.js';
 import { getSessionFromRequest, requireHostUser, requireSession } from './guards.js';
 
-function getDirSizeBytes(dirPath: string): number {
+async function getDirSizeBytesAsync(dirPath: string): Promise<number> {
   if (!fs.existsSync(dirPath)) return 0;
   let total = 0;
   const stack = [dirPath];
@@ -36,7 +36,7 @@ function getDirSizeBytes(dirPath: string): number {
     const cur = stack.pop()!;
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(cur, { withFileTypes: true });
+      entries = await fs.promises.readdir(cur, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -46,7 +46,7 @@ function getDirSizeBytes(dirPath: string): number {
         stack.push(full);
       } else if (entry.isFile()) {
         try {
-          total += fs.statSync(full).size;
+          total += (await fs.promises.stat(full)).size;
         } catch {
           // ignore
         }
@@ -149,10 +149,18 @@ export function registerAuthRoutes(
     const now = Date.now();
     const passwordHash = await hashPasswordAsync(password);
 
-    db.prepare(
-      `INSERT INTO users (id, username, display_name, email, password_hash, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(userId, username, displayName, email, passwordHash, now);
+    try {
+      db.prepare(
+        `INSERT INTO users (id, username, display_name, email, password_hash, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(userId, username, displayName, email, passwordHash, now);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('UNIQUE') || msg.includes('SQLITE_CONSTRAINT')) {
+        return reply.code(409).send({ error: 'Tên đăng nhập hoặc email đã tồn tại.' });
+      }
+      throw err;
+    }
 
     db.prepare(
       `INSERT INTO browser_profiles (id, owner_user_id, disk_key, active_room_id, locked_at, created_at)
@@ -325,6 +333,9 @@ export function registerAuthRoutes(
   }>('/api/auth/change-password', async (req, reply) => {
     const session = requireHostUser(db, req, reply);
     if (!session || !session.userId) return;
+    if (!checkAuthRate(`chgpw:${session.userId}`)) {
+      return reply.code(429).send({ error: 'Thao tác quá nhanh, vui lòng thử lại sau ít phút.' });
+    }
 
     const rawCur = req.body?.currentPassword;
     const rawNew = req.body?.newPassword;
@@ -419,11 +430,11 @@ export function registerAuthRoutes(
       const diskKey = getRoomBrowserDiskKey(r.id);
       if (!seenKeys.has(diskKey)) {
         seenKeys.add(diskKey);
-        totalBytes += getDirSizeBytes(path.join(paths.profilesDir, diskKey));
+        totalBytes += await getDirSizeBytesAsync(path.join(paths.profilesDir, diskKey));
       }
     }
     if (!seenKeys.has(profile.disk_key)) {
-      totalBytes += getDirSizeBytes(path.join(paths.profilesDir, profile.disk_key));
+      totalBytes += await getDirSizeBytesAsync(path.join(paths.profilesDir, profile.disk_key));
     }
 
     const info: BrowserProfileInfo = {
@@ -476,13 +487,13 @@ export function registerAuthRoutes(
 
     for (const r of ownedRooms) {
       const roomDir = path.join(paths.profilesDir, getRoomBrowserDiskKey(r.id));
-      fs.rmSync(roomDir, { recursive: true, force: true });
-      fs.mkdirSync(roomDir, { recursive: true });
+      await fs.promises.rm(roomDir, { recursive: true, force: true });
+      await fs.promises.mkdir(roomDir, { recursive: true });
     }
 
     const legacyDir = path.join(paths.profilesDir, profile.disk_key);
     if (fs.existsSync(legacyDir)) {
-      fs.rmSync(legacyDir, { recursive: true, force: true });
+      await fs.promises.rm(legacyDir, { recursive: true, force: true });
     }
 
     return reply.send({
@@ -498,6 +509,9 @@ export function registerAuthRoutes(
     Params: { code: string };
     Body: { displayName?: unknown };
   }>('/api/rooms/:code/guest-join', async (req, reply) => {
+    if (!checkAuthRate(`gjoin:${req.ip}`)) {
+      return reply.code(429).send({ error: 'Thao tác quá nhanh, vui lòng thử lại sau ít phút.' });
+    }
     if (req.body?.displayName !== undefined && typeof req.body.displayName !== 'string') {
       return reply.code(400).send({ error: 'Tên hiển thị không hợp lệ.' });
     }

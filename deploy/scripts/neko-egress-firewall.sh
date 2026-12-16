@@ -22,13 +22,14 @@ FAUVE_APP_NEKO_IP=""
 if command -v docker >/dev/null 2>&1; then
   FAUVE_APP_NEKO_IP=$(docker inspect -f '{{if index .NetworkSettings.Networks "deploy_fauve_neko"}}{{(index .NetworkSettings.Networks "deploy_fauve_neko").IPAddress}}{{end}}' fauve-app 2>/dev/null || true)
 fi
+FAUVE_APP_NEKO_IP="${FAUVE_APP_NEKO_IP:-172.28.0.2}"
 
 ensure_input_rule_before_reject() {
   if iptables -C INPUT "$@" 2>/dev/null; then
     return 0
   fi
   local reject_line
-  reject_line=$(iptables -L INPUT --line-numbers -n | awk '/REJECT|DROP/ {print $1; exit}')
+  reject_line=$(iptables -L INPUT --line-numbers -n | awk 'NR>2 && ($2=="REJECT" || $2=="DROP") && $5=="0.0.0.0/0" {print $1; exit}')
   if [ -n "${reject_line:-}" ]; then
     iptables -I INPUT "$reject_line" "$@"
   else
@@ -55,6 +56,11 @@ if [ -n "$FAUVE_APP_NEKO_IP" ]; then
   iptables -I DOCKER-USER 1 -s "$FAUVE_APP_NEKO_IP" -d "$NEKO_SUBNET" -j ACCEPT
 fi
 
+# Open Coturn STUN/TURN ports on host INPUT before inserting top Neko DROP rules
+ensure_input_rule_before_reject -p udp --dport 3478 -j ACCEPT
+ensure_input_rule_before_reject -p tcp --dport 3478 -j ACCEPT
+ensure_input_rule_before_reject -p udp --dport 49152:49200 -j ACCEPT
+
 # Block NEW connections initiated by Neko containers targeting the host VM itself (e.g. 172.28.0.1:8080/3001/22)
 while iptables -S INPUT 2>/dev/null | grep -qE "172\.28\.0\."; do
   rule_args=$(iptables -S INPUT | grep -E "172\.28\.0\." | head -n 1 | sed 's/^-A INPUT //')
@@ -65,11 +71,6 @@ iptables -I INPUT 1 -s "$NEKO_SUBNET" -m conntrack --ctstate RELATED,ESTABLISHED
 if [ -n "$FAUVE_APP_NEKO_IP" ]; then
   iptables -I INPUT 1 -s "$FAUVE_APP_NEKO_IP" -j ACCEPT
 fi
-
-# Open Coturn STUN/TURN ports on host INPUT
-ensure_input_rule_before_reject -p udp --dport 3478 -j ACCEPT
-ensure_input_rule_before_reject -p tcp --dport 3478 -j ACCEPT
-ensure_input_rule_before_reject -p udp --dport 49152:49200 -j ACCEPT
 
 if command -v netfilter-persistent >/dev/null 2>&1; then
   netfilter-persistent save >/dev/null 2>&1 || true

@@ -50,7 +50,7 @@ services:
       - "--external-ip=${ORACLE_PUBLIC_IP:?Set ORACLE_PUBLIC_IP}"
       - "--fingerprint"
       - "--lt-cred-mech"
-      - "--user=${TURN_USERNAME:-fauve}:${TURN_CREDENTIAL:-change-me-turn-secret}"
+      - "--user=${TURN_USERNAME:?Set TURN_USERNAME}:${TURN_CREDENTIAL:?Set TURN_CREDENTIAL}"
       - "--no-cli"
       - "--no-multicast-peers"
       - "--denied-peer-ip=127.0.0.0-127.255.255.255"

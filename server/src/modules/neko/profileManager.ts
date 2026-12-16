@@ -71,6 +71,12 @@ export async function acquireNekoSession(
       port = spawned.container.port;
     }
 
+    const stillExists = _db.prepare(`SELECT 1 FROM rooms WHERE id = ?`).get(roomId);
+    if (!stillExists) {
+      await releaseNekoSession(_db, coordinator, orchestrator, roomId);
+      return { ok: false, error: 'Phòng không còn tồn tại.' };
+    }
+
     coordinator.setNekoEntry({
       roomId,
       profileKey: diskKey,
@@ -95,8 +101,9 @@ export async function releaseNekoSession(
   orchestrator: DockerNekoOrchestrator | null,
   roomId: string
 ): Promise<void> {
+  coordinator.closeNekoSocketsByRoom(roomId);
+  coordinator.removeNekoEntry(roomId);
   if (orchestrator) {
     await orchestrator.stopRoomContainer(roomId);
   }
-  coordinator.removeNekoEntry(roomId);
 }

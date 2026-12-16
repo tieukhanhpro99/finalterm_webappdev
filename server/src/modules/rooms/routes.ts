@@ -19,7 +19,11 @@ import {
   requireHostUser,
   requireSession,
 } from '../auth/guards.js';
-import { kickMemberSocketsFromRoom } from '../../sockets/index.js';
+import {
+  cleanupDeletedRoomSockets,
+  kickMemberSocketsFromRoom,
+  stopMemberScreenShareIfActive,
+} from '../../sockets/index.js';
 import {
   buildRoomSnapshot,
   getRoomMembers,
@@ -224,8 +228,11 @@ export function registerRoomRoutes(
       `UPDATE room_members SET can_draw = ?, can_control = ? WHERE room_id = ? AND member_key = ?`
     ).run(nextDraw, nextControl, roomId, memberKey);
 
-    if (nextControl === 0) {
+    if (nextControl !== target.can_control) {
       coordinator.closeNekoSocketsByRoomMember(roomId, memberKey);
+    }
+    if (nextControl === 0) {
+      stopMemberScreenShareIfActive(getIO?.() ?? null, db, coordinator, roomId, memberKey);
     }
 
     const members = getRoomMembers(db, coordinator, roomId);
@@ -365,6 +372,7 @@ export function registerRoomRoutes(
       Date.now(),
       roomId
     );
+    cleanupDeletedRoomSockets(getIO?.() ?? null, roomId);
     db.prepare(`DELETE FROM rooms WHERE id = ?`).run(roomId);
     coordinator.clearRoomRuntime(roomId);
 

@@ -12,10 +12,14 @@ import type {
   SocketAck,
   Stroke,
 } from '@fauve/shared';
+import { WebSocket, WebSocketServer } from 'ws';
+import http from 'node:http';
 import { buildServer } from '../index.js';
 import { parseCookieHeader } from '../modules/auth/session.js';
+import { detectMagicMediaType, inspectFileMagicBytes } from '../modules/media/magicBytes.js';
 import { getRoomMessages } from '../modules/rooms/roomState.js';
 import { validateExternalBrowserUrl } from '../utils/ssrfGuard.js';
+import { isAllowedWsOrigin } from '../utils/wsOrigin.js';
 
 function makeValidMp4(): Buffer {
   return Buffer.from([
@@ -290,5 +294,211 @@ describe('Security, Cookie, Room Join, Range, Chat & Live Undo Regressions', () 
     ).profile;
     assert.equal(afterProfile.activeRoomId, null);
     assert.equal(afterProfile.profileBytes, 0);
+  });
+
+  it('validates WS Origin, prototype-safe magic bytes, OOXML [Content_Types].xml, input types, and stops screenshare on canControl revoke', async () => {
+    // 1. WS Origin validation
+    assert.equal(isAllowedWsOrigin(undefined, 'fauve.example.com', 'https://fauve.example.com'), true);
+    assert.equal(
+      isAllowedWsOrigin('https://fauve.example.com', 'fauve.example.com', 'https://fauve.example.com'),
+      true
+    );
+    assert.equal(
+      isAllowedWsOrigin('https://evil.example.com', 'fauve.example.com', 'https://fauve.example.com'),
+      false
+    );
+    assert.equal(isAllowedWsOrigin('not-a-url', 'localhost:3001', 'http://localhost:5173'), false);
+
+    // 2. Magic bytes prototype safety & OOXML marker check
+    assert.equal(
+      detectMagicMediaType(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]), 'evil.constructor'),
+      null
+    );
+    const plainZipPath = path.join(tmpDir, 'fake.pptx');
+    fs.writeFileSync(plainZipPath, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x01, 0x02]));
+    assert.equal(await inspectFileMagicBytes(plainZipPath, 'fake.pptx'), null);
+
+    const validOoxmlPath = path.join(tmpDir, 'real.pptx');
+    fs.writeFileSync(
+      validOoxmlPath,
+      Buffer.concat([
+        Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]),
+        Buffer.from('[Content_Types].xml', 'ascii'),
+      ])
+    );
+    assert.equal((await inspectFileMagicBytes(validOoxmlPath, 'real.pptx'))?.ext, 'pptx');
+
+    // 3. Invalid types on /neko/navigate & /annotations return 400 instead of 500
+    const regHost = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'sec_host',
+        password: 'password123',
+        displayName: 'Sec Host',
+      }),
+    });
+    const hostCookie = regHost.headers.get('set-cookie')!.split(';')[0];
+
+    const roomRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: hostCookie },
+      body: JSON.stringify({ name: 'Sec Room' }),
+    });
+    const { room } = (await roomRes.json()) as { room: { id: string; code: string } };
+
+    const badUrlRes = await fetch(`${baseUrl}/api/rooms/${room.id}/neko/navigate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: hostCookie },
+      body: JSON.stringify({ url: 12345 }),
+    });
+    assert.equal(badUrlRes.status, 400);
+
+    const badAnnRes = await fetch(`${baseUrl}/api/rooms/${room.id}/annotations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: hostCookie },
+      body: JSON.stringify({
+        mediaId: {},
+        message: 'Test',
+        strokes: [
+          { id: 's1', tool: 'pen', color: '#fff', width: 2, points: [{ x: 0.1, y: 0.1 }] },
+        ],
+      }),
+    });
+    assert.equal(badAnnRes.status, 400);
+
+    // 4. Revoking canControl stops active screenshare owned by that member
+    const guestJoin = await fetch(`${baseUrl}/api/rooms/${room.code}/guest-join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'Sharer Guest' }),
+    });
+    const guestCookie = guestJoin.headers.get('set-cookie')!.split(';')[0];
+    const { session: guestSession } = (await guestJoin.json()) as {
+      session: { memberKey: string };
+    };
+
+    const sHost = await connectSocket(baseUrl, hostCookie);
+    const sGuest = await connectSocket(baseUrl, guestCookie);
+    try {
+      await new Promise<void>((resolve) =>
+        sHost.emit('room:join', { roomId: room.id }, () => resolve())
+      );
+      await new Promise<void>((resolve) =>
+        sGuest.emit('room:join', { roomId: room.id }, () => resolve())
+      );
+
+      await new Promise<void>((resolve, reject) => {
+        sHost.emit(
+          'member:permissions',
+          { roomId: room.id, memberKey: guestSession.memberKey, canControl: true },
+          (ack) => (ack.ok ? resolve() : reject(new Error(ack.error)))
+        );
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        sGuest.emit(
+          'screenshare:start',
+          { roomId: room.id, hasAudio: false, preset: 'motion' },
+          (ack) => (ack.ok ? resolve() : reject(new Error(ack.error)))
+        );
+      });
+
+      const shareCleared = new Promise<{ active: boolean }>((resolve) =>
+        sHost.once('screenshare:status', (st) => {
+          if (!st.active) resolve(st);
+        })
+      );
+      await new Promise<void>((resolve, reject) => {
+        sHost.emit(
+          'member:permissions',
+          { roomId: room.id, memberKey: guestSession.memberKey, canControl: false },
+          (ack) => (ack.ok ? resolve() : reject(new Error(ack.error)))
+        );
+      });
+      const clearedState = await shareCleared;
+      assert.equal(clearedState.active, false);
+    } finally {
+      sHost.disconnect();
+      sGuest.disconnect();
+    }
+  });
+
+  it('survives non-string event payload on Neko WebSocket proxy without crashing the server', async () => {
+    const nekoTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fauve-neko-ws-'));
+    const upstreamWss = new WebSocketServer({ noServer: true });
+    const upstreamServer = http.createServer((req, res) => {
+      if (req.url === '/api/login' && req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ token: 'mock-neko-token' }));
+        return;
+      }
+      res.writeHead(200);
+      res.end('ok');
+    });
+    upstreamServer.on('upgrade', (req, sock, head) => {
+      upstreamWss.handleUpgrade(req, sock, head, (ws) => {
+        ws.send(JSON.stringify({ event: 'system/init', payload: { session_id: 'upstream-1' } }));
+      });
+    });
+
+    await new Promise<void>((resolve) => upstreamServer.listen(0, '127.0.0.1', resolve));
+    const addr = upstreamServer.address();
+    const upstreamPort = typeof addr === 'object' && addr ? addr.port : 0;
+
+    const built = await buildServer({
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: nekoTmp,
+      cookieSecure: false,
+      nekoMode: 'single',
+      nekoInternalUrl: `http://127.0.0.1:${upstreamPort}`,
+    });
+    const appUrl = await built.fastify.listen({ port: 0, host: '127.0.0.1' });
+
+    try {
+      const reg = await fetch(`${appUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'ws_crash_host',
+          password: 'password123',
+          displayName: 'WS Host',
+        }),
+      });
+      const cookie = reg.headers.get('set-cookie')!.split(';')[0];
+
+      const roomRes = await fetch(`${appUrl}/api/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ name: 'WS Room' }),
+      });
+      const { room } = (await roomRes.json()) as { room: { id: string } };
+
+      const sessRes = await fetch(`${appUrl}/api/rooms/${room.id}/neko/session`, {
+        headers: { Cookie: cookie },
+      });
+      assert.equal(sessRes.status, 200);
+
+      const wsUrl = appUrl.replace(/^http/, 'ws') + `/api/rooms/${room.id}/neko/ws`;
+      const clientWs = new WebSocket(wsUrl, { headers: { Cookie: cookie } });
+      await new Promise<void>((resolve, reject) => {
+        clientWs.once('message', () => resolve());
+        clientWs.once('error', reject);
+      });
+
+      clientWs.send(JSON.stringify({ event: 1 }));
+      clientWs.send(JSON.stringify({ event: { nested: true } }));
+      await new Promise((r) => setTimeout(r, 80));
+
+      const healthRes = await fetch(`${appUrl}/api/health`);
+      assert.equal(healthRes.status, 200);
+      clientWs.close();
+    } finally {
+      upstreamWss.close();
+      await new Promise<void>((resolve) => upstreamServer.close(() => resolve()));
+      await built.fastify.close();
+      fs.rmSync(nekoTmp, { recursive: true, force: true });
+    }
   });
 });

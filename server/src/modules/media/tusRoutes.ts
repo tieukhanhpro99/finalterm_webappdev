@@ -12,7 +12,6 @@ import type {
 import type { ServerConfig } from '../../config.js';
 import type { FauveStoragePaths } from '../../db.js';
 import { requireHostUser } from '../auth/guards.js';
-import { convertDocumentToPageImages } from './documentConverter.js';
 import { inspectFileMagicBytes } from './magicBytes.js';
 import { QuotaManager } from './quota.js';
 
@@ -310,13 +309,15 @@ export function registerTusRoutes(
               'Định dạng tệp thực tế không hợp lệ. Chỉ hỗ trợ ảnh JPEG/PNG hoặc video MP4 (H.264/AAC).',
           });
         }
+        if (detected.kind === 'document') {
+          fs.rmSync(row.tmp_path, { force: true });
+          db.prepare(`DELETE FROM tus_uploads WHERE id = ?`).run(uploadId);
+          return reply.code(400).send({
+            error: 'Tài liệu vui lòng tải lên trực tiếp qua nút Tải tệp lên.',
+          });
+        }
 
-        const actualMax =
-          detected.kind === 'image'
-            ? config.maxImageBytes
-            : detected.kind === 'document'
-              ? config.maxDocumentBytes
-              : config.maxMp4Bytes;
+        const actualMax = detected.kind === 'image' ? config.maxImageBytes : config.maxMp4Bytes;
         if (row.total_size > actualMax) {
           fs.rmSync(row.tmp_path, { force: true });
           db.prepare(`DELETE FROM tus_uploads WHERE id = ?`).run(uploadId);
@@ -325,41 +326,26 @@ export function registerTusRoutes(
           });
         }
 
+        const usedNow = quotaManager.getUsedBytes(db, session.userId);
+        const otherInFlight = Math.max(
+          0,
+          quotaManager.getInFlightBytes(db, session.userId) - row.total_size
+        );
+        if (usedNow + otherInFlight + row.total_size > config.userQuotaBytes) {
+          fs.rmSync(row.tmp_path, { force: true });
+          db.prepare(`DELETE FROM tus_uploads WHERE id = ?`).run(uploadId);
+          const quotaGb = (config.userQuotaBytes / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, '');
+          return reply.code(413).send({ error: `Dung lượng tài khoản vượt quá ${quotaGb} GB.` });
+        }
+
         const mediaId = crypto.randomUUID();
         const storageKey = `${mediaId}.${detected.ext}`;
         const readyPath = path.join(paths.readyUploadsDir, storageKey);
         fs.renameSync(row.tmp_path, readyPath);
         db.prepare(`DELETE FROM tus_uploads WHERE id = ?`).run(uploadId);
 
-        let pageCount: number | null = null;
-        let docPagesBytes = 0;
-        let docPagesDir: string | null = null;
-        if (detected.kind === 'document') {
-          docPagesDir = path.join(paths.docsDir, `doc_${mediaId}`);
-          try {
-            const converted = await convertDocumentToPageImages({
-              inputPath: readyPath,
-              ext: detected.ext,
-              outDir: docPagesDir,
-              maxPages: config.maxDocumentPages,
-            });
-            pageCount = converted.pageCount;
-            try {
-              for (const f of fs.readdirSync(docPagesDir)) {
-                docPagesBytes += fs.statSync(path.join(docPagesDir, f)).size;
-              }
-            } catch {
-              // ignore stat error
-            }
-          } catch (convErr: unknown) {
-            fs.rmSync(readyPath, { force: true });
-            fs.rmSync(docPagesDir, { recursive: true, force: true });
-            const msg = convErr instanceof Error ? convErr.message : 'Lỗi chuyển đổi tài liệu.';
-            return reply.code(422).send({ error: msg });
-          }
-        }
-
-        const storedSizeBytes = row.total_size + docPagesBytes;
+        const pageCount: number | null = null;
+        const storedSizeBytes = row.total_size;
         try {
           db.prepare(
             `INSERT INTO media_assets (id, room_id, owner_user_id, original_name, kind, mime_type, storage_key, size_bytes, status, width, height, duration_sec, page_count, created_at)
@@ -378,9 +364,6 @@ export function registerTusRoutes(
           );
         } catch (dbErr) {
           fs.rmSync(readyPath, { force: true });
-          if (docPagesDir) {
-            fs.rmSync(docPagesDir, { recursive: true, force: true });
-          }
           throw dbErr;
         }
 

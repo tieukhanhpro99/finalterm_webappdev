@@ -32,6 +32,7 @@ import {
   RoomRuntimeCoordinator,
 } from '../modules/rooms/roomState.js';
 import { validateExternalBrowserUrl } from '../utils/ssrfGuard.js';
+import { isAllowedWsOrigin } from '../utils/wsOrigin.js';
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
 
@@ -113,6 +114,65 @@ export function updateUserDisplayNameOnSockets(
   }
 }
 
+export function stopMemberScreenShareIfActive(
+  io: SocketIOServer<ClientToServerEvents, ServerToClientEvents> | null,
+  db: DatabaseSync,
+  coordinator: RoomRuntimeCoordinator,
+  roomId: string,
+  memberKey: string
+): void {
+  const cur = coordinator.getScreenShare(roomId);
+  if (!cur.active || cur.sharerKey !== memberKey) return;
+
+  const cleared = coordinator.clearScreenShare(roomId);
+  io?.to(roomId).emit('screenshare:status', cleared);
+
+  const roomRow = db
+    .prepare(`SELECT current_source_type FROM rooms WHERE id = ?`)
+    .get(roomId) as { current_source_type: string } | undefined;
+  if (roomRow?.current_source_type === 'screenshare') {
+    const now = Date.now();
+    db.prepare(
+      `UPDATE rooms
+       SET current_source_type = 'none', current_media_id = NULL, state_version = state_version + 1,
+           playback_paused = 1, playback_ref_pos = 0, playback_applied_at = ?
+       WHERE id = ?`
+    ).run(now, roomId);
+    const updated = db
+      .prepare(`SELECT state_version FROM rooms WHERE id = ?`)
+      .get(roomId) as { state_version: number } | undefined;
+    io?.to(roomId).emit('stage:updated', {
+      sourceType: 'none',
+      mediaId: null,
+      playback: {
+        stateVersion: updated?.state_version ?? 1,
+        paused: true,
+        refPositionSec: 0,
+        appliedAtServerMs: now,
+        playbackRate: 1,
+      },
+    });
+  }
+}
+
+export function cleanupDeletedRoomSockets(
+  io: SocketIOServer<ClientToServerEvents, ServerToClientEvents> | null,
+  roomId: string
+): void {
+  if (!io) return;
+  for (const sock of io.sockets.sockets.values()) {
+    const sockSession = sock.data.session as SessionInfo | undefined;
+    const joined = sock.data.joinedRooms as Set<string> | undefined;
+    if (joined?.has(roomId)) {
+      joined.delete(roomId);
+      void sock.leave(roomId);
+    }
+    if (sockSession?.role === 'guest' && sockSession.roomId === roomId) {
+      sock.disconnect(true);
+    }
+  }
+}
+
 export function attachSocketIO(
   httpServer: http.Server,
   db: DatabaseSync,
@@ -123,6 +183,13 @@ export function attachSocketIO(
     path: '/socket.io',
     transports: ['websocket', 'polling'],
     destroyUpgrade: false,
+    allowRequest: (req, callback) => {
+      if (isAllowedWsOrigin(req.headers.origin, req.headers.host, config.publicOrigin)) {
+        callback(null, true);
+      } else {
+        callback('Origin not allowed', false);
+      }
+    },
   });
 
   const applyRoomStageJump = (
@@ -734,8 +801,11 @@ export function attachSocketIO(
           `UPDATE room_members SET can_draw = ?, can_control = ? WHERE room_id = ? AND member_key = ?`
         ).run(nextDraw, nextControl, roomId, memberKey);
 
-        if (nextControl === 0) {
+        if (nextControl !== target.can_control) {
           coordinator.closeNekoSocketsByRoomMember(roomId, memberKey);
+        }
+        if (nextControl === 0) {
+          stopMemberScreenShareIfActive(io, db, coordinator, roomId, memberKey);
         }
 
         const members = getRoomMembers(db, coordinator, roomId);

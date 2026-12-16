@@ -130,7 +130,8 @@ interface Props {
   onOpenFiles: () => void;
   onSwitchSourceBrowser: () => void;
   onDriftUpdate?: (driftMs: number) => void;
-  onNekoStatsUpdate?: (stats: WebRtcStatsSnapshot) => void;
+  onNekoStatsUpdate?: (stats: WebRtcStatsSnapshot | null) => void;
+  onSyncNekoStatus?: (status: NekoStatus) => void;
 }
 
 function formatTime(sec: number): string {
@@ -208,6 +209,7 @@ export function StageView({
   onSwitchSourceBrowser,
   onDriftUpdate,
   onNekoStatsUpdate,
+  onSyncNekoStatus,
 }: Props) {
   const { t, lang } = useT();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -345,7 +347,10 @@ export function StageView({
       onClearLocalInspectRequest?.();
       return;
     }
-    if (ann.mediaId && currentMedia && ann.mediaId !== currentMedia.id) return;
+    if (ann.mediaId && currentMedia && ann.mediaId !== currentMedia.id) {
+      onClearLocalInspectRequest?.();
+      return;
+    }
 
     if (activeKind === 'mp4' && ann.timestampSec !== null) {
       setLocalDetached(true);
@@ -459,6 +464,13 @@ export function StageView({
     setCatchUpSeq((c) => c + 1);
   }, [onClearFocusedAnnotation]);
 
+  const atMediaEnd =
+    activeKind === 'mp4' &&
+    !localDetached &&
+    duration > 0 &&
+    currentTime >= duration - 0.15 &&
+    (Boolean(videoRef.current?.ended) || liveTargetSec >= duration - 0.05);
+
   const handleToggleMp4PlayPause = useCallback(() => {
     const v = videoRef.current;
     if (localDetached || !canControl) {
@@ -475,9 +487,13 @@ export function StageView({
       }
       return;
     }
+    if (atMediaEnd) {
+      onPlaybackCommand('play', 0);
+      return;
+    }
     const restartFromZero = playback.paused && duration > 0 && currentTime >= duration - 0.15;
     onPlaybackCommand(playback.paused ? 'play' : 'pause', restartFromZero ? 0 : currentTime);
-  }, [localDetached, canControl, onPlaybackCommand, playback.paused, currentTime, duration]);
+  }, [localDetached, canControl, atMediaEnd, onPlaybackCommand, playback.paused, currentTime, duration]);
 
   const handleMp4Scrub = useCallback(
     (nextPos: number) => {
@@ -783,7 +799,7 @@ export function StageView({
     : null;
 
   const effectiveStrokes = localDetached ? localDraftStrokes : liveStrokes;
-  const effectiveMp4Paused = localDetached ? localVideoPaused : playback.paused;
+  const effectiveMp4Paused = localDetached ? localVideoPaused : playback.paused || atMediaEnd;
 
   const handleTimelineAnnotationClick = (ann: SavedAnnotation) => {
     if (canControl && !localDetached) {
@@ -1133,6 +1149,7 @@ export function StageView({
             onNavigateUrl={onNavigateNeko}
             onStopSession={onStopNeko}
             onStatsUpdate={onNekoStatsUpdate}
+            onSyncNekoStatus={onSyncNekoStatus}
           />
         )}
 
