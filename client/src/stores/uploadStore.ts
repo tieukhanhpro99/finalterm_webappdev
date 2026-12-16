@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { MediaAsset, MediaKind } from '@fauve/shared';
+import { tStatic } from '../i18n/translations.js';
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_MP4_BYTES = 500 * 1024 * 1024;
@@ -104,6 +105,7 @@ interface UploadStoreState {
   cancelUpload: (id: string) => void;
   retryUpload: (id: string) => void;
   removeItem: (id: string) => void;
+  clearAll: () => void;
 }
 
 export const useUploadStore = create<UploadStoreState>((set, get) => {
@@ -217,7 +219,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
       activeXhrs.delete(id);
       set((s) => ({
         items: s.items.map((i) =>
-          i.id === id ? { ...i, status: 'cancelled', error: 'Đã hủy bởi người dùng.' } : i
+          i.id === id ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') } : i
         ),
       }));
       processQueue();
@@ -320,6 +322,22 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
           credentials: 'include',
           headers: { 'Tus-Resumable': '1.0.0' },
         });
+        if (cancelRequested.has(id)) {
+          cancelRequested.delete(id);
+          clearTusPointer(fpKey);
+          await fetch(location, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { 'Tus-Resumable': '1.0.0' },
+          }).catch(() => {});
+          set((s) => ({
+            items: s.items.map((i) =>
+              i.id === id ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') } : i
+            ),
+          }));
+          processQueue();
+          return;
+        }
         if (headRes.ok) {
           offset = Number(headRes.headers.get('Upload-Offset') ?? 0);
         } else {
@@ -330,7 +348,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         set((s) => ({
           items: s.items.map((i) =>
             i.id === id
-              ? { ...i, status: 'error', error: 'Không thể kết nối máy chủ để tiếp tục tải.' }
+              ? { ...i, status: 'error', error: tStatic('uploadResumeFailed') }
               : i
           ),
         }));
@@ -382,6 +400,23 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         location = loc;
         offset = Number(createRes.headers.get('Upload-Offset') ?? 0);
         saveTusPointer(fpKey, location);
+
+        if (cancelRequested.has(id)) {
+          cancelRequested.delete(id);
+          clearTusPointer(fpKey);
+          await fetch(location, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { 'Tus-Resumable': '1.0.0' },
+          }).catch(() => {});
+          set((s) => ({
+            items: s.items.map((i) =>
+              i.id === id ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') } : i
+            ),
+          }));
+          processQueue();
+          return;
+        }
       } catch (err: unknown) {
         set((s) => ({
           items: s.items.map((i) =>
@@ -432,7 +467,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         }).catch(() => {});
         set((s) => ({
           items: s.items.map((i) =>
-            i.id === id ? { ...i, status: 'cancelled', error: 'Đã hủy bởi người dùng.' } : i
+            i.id === id ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') } : i
           ),
         }));
         processQueue();
@@ -459,7 +494,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
           }).catch(() => {});
           set((s) => ({
             items: s.items.map((i) =>
-              i.id === id ? { ...i, status: 'cancelled', error: 'Đã hủy bởi người dùng.' } : i
+              i.id === id ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') } : i
             ),
           }));
         }
@@ -528,7 +563,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
             status: 'error',
             resumable: false,
             uploadedOffset: 0,
-            error: 'Chỉ hỗ trợ ảnh (JPEG/PNG), video MP4 và tài liệu (PDF/PPT/Word/Excel).',
+            error: tStatic('uploadUnsupportedType'),
             localPreviewUrl,
           });
           continue;
@@ -615,10 +650,12 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
     cancelUpload: (id) => {
       const item = get().items.find((i) => i.id === id);
       const xhr = activeXhrs.get(id);
-      if (xhr) {
+      if (item?.status === 'uploading') {
         cancelRequested.add(id);
+      }
+      if (xhr) {
         xhr.abort();
-      } else {
+      } else if (item?.status !== 'uploading') {
         if (item?.tusLocation) {
           clearTusPointer(getTusFingerprintKey(item.roomId, item.file));
           void fetch(item.tusLocation, {
@@ -630,7 +667,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         set((s) => ({
           items: s.items.map((i) =>
             i.id === id
-              ? { ...i, status: 'cancelled', error: 'Đã hủy bởi người dùng.' }
+              ? { ...i, status: 'cancelled', error: tStatic('uploadCancelled') }
               : i
           ),
         }));
@@ -659,16 +696,30 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
     },
 
     removeItem: (id) => {
+      const target = get().items.find((i) => i.id === id);
+      if (target?.status === 'uploading') {
+        cancelRequested.add(id);
+      }
       const xhr = activeXhrs.get(id);
       if (xhr) {
-        cancelRequested.add(id);
         xhr.abort();
       }
-      const target = get().items.find((i) => i.id === id);
       if (target) {
         URL.revokeObjectURL(target.localPreviewUrl);
       }
       set((s) => ({ items: s.items.filter((i) => i.id !== id) }));
+    },
+
+    clearAll: () => {
+      for (const item of get().items) {
+        if (item.status === 'uploading') {
+          cancelRequested.add(item.id);
+        }
+        const xhr = activeXhrs.get(item.id);
+        if (xhr) xhr.abort();
+        URL.revokeObjectURL(item.localPreviewUrl);
+      }
+      set({ items: [] });
     },
   };
 });

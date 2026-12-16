@@ -35,14 +35,25 @@ export interface ActiveNekoRoomEntry {
   lastActiveAt: number;
 }
 
+export interface RegisteredNekoSocket {
+  roomId: string;
+  memberKey: string;
+  sessionId: string;
+  userId?: string;
+  close: () => void;
+}
+
 export class RoomRuntimeCoordinator {
   private onlineMembers = new Map<string, Map<string, number>>();
   private liveStrokesByRoom = new Map<string, Stroke[]>();
   private nekoSessionsByRoom = new Map<string, ActiveNekoRoomEntry>();
   private callParticipantsByRoom = new Map<string, Map<string, CallParticipant>>();
+  private callSocketsByRoom = new Map<string, Map<string, string>>();
   private screenShareByRoom = new Map<string, ScreenShareState>();
+  private screenShareSocketByRoom = new Map<string, string>();
   private viewProposalsByRoom = new Map<string, ViewProposal[]>();
   private roomEmptySince = new Map<string, number>();
+  private nekoSockets = new Set<RegisteredNekoSocket>();
 
   markOnline(roomId: string, memberKey: string): void {
     let counts = this.onlineMembers.get(roomId);
@@ -102,6 +113,18 @@ export class RoomRuntimeCoordinator {
     this.liveStrokesByRoom.set(roomId, list);
   }
 
+  popLastOwnLiveStroke(roomId: string, memberKey: string): string | null {
+    const list = this.liveStrokesByRoom.get(roomId);
+    if (!list || list.length === 0) return null;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i].authorKey === memberKey) {
+        const [removed] = list.splice(i, 1);
+        return removed.id;
+      }
+    }
+    return null;
+  }
+
   clearLiveStrokes(roomId: string): void {
     this.liveStrokesByRoom.set(roomId, []);
   }
@@ -138,13 +161,21 @@ export class RoomRuntimeCoordinator {
     return map ? Array.from(map.values()) : [];
   }
 
-  joinCall(roomId: string, participant: CallParticipant): CallParticipant[] {
+  joinCall(roomId: string, participant: CallParticipant, socketId?: string): CallParticipant[] {
     let map = this.callParticipantsByRoom.get(roomId);
     if (!map) {
       map = new Map();
       this.callParticipantsByRoom.set(roomId, map);
     }
     map.set(participant.memberKey, participant);
+    if (socketId) {
+      let sockMap = this.callSocketsByRoom.get(roomId);
+      if (!sockMap) {
+        sockMap = new Map();
+        this.callSocketsByRoom.set(roomId, sockMap);
+      }
+      sockMap.set(participant.memberKey, socketId);
+    }
     return Array.from(map.values());
   }
 
@@ -164,13 +195,24 @@ export class RoomRuntimeCoordinator {
 
   leaveCall(roomId: string, memberKey: string): CallParticipant[] {
     const map = this.callParticipantsByRoom.get(roomId);
+    this.callSocketsByRoom.get(roomId)?.delete(memberKey);
     if (!map) return [];
     map.delete(memberKey);
     if (map.size === 0) {
       this.callParticipantsByRoom.delete(roomId);
+      this.callSocketsByRoom.delete(roomId);
       return [];
     }
     return Array.from(map.values());
+  }
+
+  leaveCallBySocket(roomId: string, memberKey: string, socketId: string): CallParticipant[] | null {
+    const sockMap = this.callSocketsByRoom.get(roomId);
+    const ownerSocket = sockMap?.get(memberKey);
+    if (ownerSocket && ownerSocket !== socketId) {
+      return null;
+    }
+    return this.leaveCall(roomId, memberKey);
   }
 
   // Low-Latency WebRTC Screen Share
@@ -178,13 +220,59 @@ export class RoomRuntimeCoordinator {
     return this.screenShareByRoom.get(roomId) ?? { ...DEFAULT_SCREENSHARE_STATE };
   }
 
-  setScreenShare(roomId: string, state: ScreenShareState): void {
+  setScreenShare(roomId: string, state: ScreenShareState, socketId?: string): void {
     this.screenShareByRoom.set(roomId, state);
+    if (socketId) {
+      this.screenShareSocketByRoom.set(roomId, socketId);
+    } else {
+      this.screenShareSocketByRoom.delete(roomId);
+    }
   }
 
   clearScreenShare(roomId: string): ScreenShareState {
     this.screenShareByRoom.delete(roomId);
+    this.screenShareSocketByRoom.delete(roomId);
     return { ...DEFAULT_SCREENSHARE_STATE };
+  }
+
+  isScreenShareOwnedBySocket(roomId: string, memberKey: string, socketId: string): boolean {
+    const cur = this.screenShareByRoom.get(roomId);
+    if (!cur || !cur.active || cur.sharerKey !== memberKey) return false;
+    const ownerSocket = this.screenShareSocketByRoom.get(roomId);
+    if (ownerSocket) return ownerSocket === socketId;
+    return !this.isOnline(roomId, memberKey);
+  }
+
+  registerNekoSocket(entry: RegisteredNekoSocket): void {
+    this.nekoSockets.add(entry);
+  }
+
+  unregisterNekoSocket(entry: RegisteredNekoSocket): void {
+    this.nekoSockets.delete(entry);
+  }
+
+  closeNekoSocketsBySession(sessionId: string): void {
+    for (const entry of Array.from(this.nekoSockets)) {
+      if (entry.sessionId === sessionId) {
+        entry.close();
+      }
+    }
+  }
+
+  closeNekoSocketsByUser(userId: string, exceptSessionId?: string): void {
+    for (const entry of Array.from(this.nekoSockets)) {
+      if (entry.userId === userId && entry.sessionId !== exceptSessionId) {
+        entry.close();
+      }
+    }
+  }
+
+  closeNekoSocketsByRoomMember(roomId: string, memberKey: string): void {
+    for (const entry of Array.from(this.nekoSockets)) {
+      if (entry.roomId === roomId && entry.memberKey === memberKey) {
+        entry.close();
+      }
+    }
   }
 
   // Viewer "Invite to View This Page/Moment" Proposals (TTL 3 minutes, max 1 pending per requester)
@@ -230,9 +318,16 @@ export class RoomRuntimeCoordinator {
     this.liveStrokesByRoom.delete(roomId);
     this.nekoSessionsByRoom.delete(roomId);
     this.callParticipantsByRoom.delete(roomId);
+    this.callSocketsByRoom.delete(roomId);
     this.screenShareByRoom.delete(roomId);
+    this.screenShareSocketByRoom.delete(roomId);
     this.viewProposalsByRoom.delete(roomId);
     this.roomEmptySince.delete(roomId);
+    for (const entry of Array.from(this.nekoSockets)) {
+      if (entry.roomId === roomId) {
+        entry.close();
+      }
+    }
   }
 }
 
@@ -411,7 +506,14 @@ export function getRoomMessages(db: DatabaseSync, roomId: string): ChatMessage[]
   const rows = db
     .prepare(
       `SELECT id, room_id, author_key, author_name, type, content, created_at
-       FROM chat_messages WHERE room_id = ? ORDER BY created_at ASC LIMIT 100`
+       FROM (
+         SELECT id, room_id, author_key, author_name, type, content, created_at
+         FROM chat_messages
+         WHERE room_id = ?
+         ORDER BY created_at DESC
+         LIMIT 100
+       )
+       ORDER BY created_at ASC`
     )
     .all(roomId) as Array<{
     id: string;
@@ -450,11 +552,10 @@ export function getNekoStatus(
       port: entry.port,
     };
   }
-  const anyOther = coordinator.getAnyActiveNekoEntry();
   return {
     mode: config.nekoMode,
     active: false,
-    activeRoomId: anyOther?.roomId ?? null,
+    activeRoomId: null,
     profileDiskKey: null,
     currentUrl: 'https://www.youtube.com',
     port: null,

@@ -112,6 +112,15 @@ export function revokeSession(db: DatabaseSync, sessionId: string): void {
   db.prepare(`UPDATE sessions SET revoked_at = ? WHERE id = ?`).run(Date.now(), sessionId);
 }
 
+export function isSessionActive(db: DatabaseSync, sessionId: string): boolean {
+  const row = db
+    .prepare(`SELECT revoked_at, expires_at FROM sessions WHERE id = ?`)
+    .get(sessionId) as { revoked_at: number | null; expires_at: number } | undefined;
+  if (!row) return false;
+  if (row.revoked_at !== null) return false;
+  return row.expires_at > Date.now();
+}
+
 export function setSessionCookie(
   reply: FastifyReply,
   rawToken: string,
@@ -144,7 +153,11 @@ export function parseCookieHeader(cookieHeader: string | undefined, name: string
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     if (key === name) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return undefined;
+      }
     }
   }
   return undefined;

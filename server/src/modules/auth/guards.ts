@@ -1,7 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { SessionInfo } from '@fauve/shared';
-import { getSessionByRawToken, parseCookieHeader, SESSION_COOKIE_NAME } from './session.js';
+import {
+  getSessionByRawToken,
+  isSessionActive,
+  parseCookieHeader,
+  SESSION_COOKIE_NAME,
+} from './session.js';
 
 export function getSessionFromRequest(db: DatabaseSync, req: FastifyRequest): SessionInfo | null {
   const cookieToken =
@@ -42,6 +47,9 @@ export function hasRoomAccess(
   session: SessionInfo,
   roomId: string
 ): boolean {
+  if (!isSessionActive(db, session.sessionId)) {
+    return false;
+  }
   if (session.role === 'guest') {
     if (session.roomId !== roomId) return false;
     const member = db
@@ -81,6 +89,9 @@ export function getMemberPermissions(
   roomId: string,
   session: SessionInfo
 ): { isHost: boolean; canDraw: boolean; canControl: boolean } {
+  if (!isSessionActive(db, session.sessionId)) {
+    return { isHost: false, canDraw: false, canControl: false };
+  }
   const room = db
     .prepare(`SELECT host_user_id FROM rooms WHERE id = ?`)
     .get(roomId) as { host_user_id: string } | undefined;

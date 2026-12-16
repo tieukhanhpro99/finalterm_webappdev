@@ -10,11 +10,21 @@ import type { FauveStoragePaths } from '../../db.js';
 import {
   assertRoomAccess,
   getMemberPermissions,
+  hasRoomAccess,
   requireHostUser,
   requireSession,
 } from '../auth/guards.js';
-import { getSessionByRawToken, parseCookieHeader, SESSION_COOKIE_NAME } from '../auth/session.js';
-import { getNekoStatus, RoomRuntimeCoordinator } from '../rooms/roomState.js';
+import {
+  getSessionByRawToken,
+  isSessionActive,
+  parseCookieHeader,
+  SESSION_COOKIE_NAME,
+} from '../auth/session.js';
+import {
+  getNekoStatus,
+  type RegisteredNekoSocket,
+  RoomRuntimeCoordinator,
+} from '../rooms/roomState.js';
 import type { DockerNekoOrchestrator } from './dockerOrchestrator.js';
 import {
   acquireNekoSession,
@@ -144,7 +154,12 @@ export function registerNekoRoutes(
       if (!room || room.host_user_id !== session.userId) {
         return reply.code(403).send({ error: 'Chỉ chủ phòng mới có quyền xóa hồ sơ trình duyệt của phòng.' });
       }
-      if (coordinator.getNekoEntry(roomId)) {
+      if (config.nekoMode === 'single') {
+        return reply.code(409).send({
+          error: 'Chế độ single dùng chung hồ sơ; đặt lại hồ sơ theo từng phòng chỉ khả dụng ở chế độ docker.',
+        });
+      }
+      if (coordinator.getNekoEntry(roomId) || orchestrator?.isRoomStarting(roomId)) {
         return reply.code(409).send({
           error: 'Hãy bấm Dừng browser trước khi xóa cookie / lịch sử của phòng này.',
         });
@@ -166,7 +181,14 @@ export function registerNekoRoutes(
     const match = /^\/api\/rooms\/([^/]+)\/neko\/ws$/.exec(pathname);
     if (!match) return; // Let Socket.IO handle /socket.io
 
-    const roomId = decodeURIComponent(match[1]);
+    let roomId: string;
+    try {
+      roomId = decodeURIComponent(match[1]);
+    } catch {
+      netSocket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+      netSocket.destroy();
+      return;
+    }
     const rawToken = parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
     const session = getSessionByRawToken(db, rawToken);
 
@@ -176,20 +198,12 @@ export function registerNekoRoutes(
       return;
     }
 
-    const perms = getMemberPermissions(db, roomId, session);
-    const hasMembership =
-      perms.isHost ||
-      Boolean(
-        db
-          .prepare(`SELECT 1 FROM room_members WHERE room_id = ? AND member_key = ?`)
-          .get(roomId, session.memberKey)
-      );
-
-    if (!hasMembership || (session.role === 'guest' && session.roomId !== roomId)) {
+    if (!hasRoomAccess(db, session, roomId)) {
       netSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       netSocket.destroy();
       return;
     }
+    const perms = getMemberPermissions(db, roomId, session);
 
     wss.handleUpgrade(req, netSocket, head, (socket) => {
       if (config.nekoMode === 'demo') {
@@ -206,12 +220,17 @@ export function registerNekoRoutes(
       }
 
       const activeEntry = coordinator.getNekoEntry(roomId);
-      const baseHttp = (activeEntry?.internalUrl ?? config.nekoInternalUrl).replace(/\/$/, '');
+      if (!activeEntry) {
+        socket.close(4404, 'Trình duyệt của phòng chưa được khởi động.');
+        return;
+      }
+
+      const baseHttp = activeEntry.internalUrl.replace(/\/$/, '');
       const upstreamBase = baseHttp.replace(/^http/, 'ws');
       const isAdminToken = perms.canControl;
       const nekoPassword = isAdminToken ? config.nekoAdminPassword : config.nekoUserPassword;
 
-      const pendingClientMessages: WebSocket.RawData[] = [];
+      const pendingClientMessages: Array<{ data: WebSocket.RawData; isBinary: boolean }> = [];
       let upstream: WebSocket | null = null;
       let closedByClient = false;
       let nekoToken: string | null = null;
@@ -219,6 +238,26 @@ export function registerNekoRoutes(
       let isCurrentHost = false;
       let inFlightClaim: Promise<boolean> | null = null;
       let controlQueue: Promise<void> = Promise.resolve();
+
+      const registeredSocket: RegisteredNekoSocket = {
+        roomId,
+        memberKey: session.memberKey,
+        sessionId: session.sessionId,
+        userId: session.userId,
+        close: () => {
+          closedByClient = true;
+          if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+            socket.close(4403, 'Phiên làm việc hoặc quyền truy cập đã kết thúc.');
+          }
+          if (
+            upstream &&
+            (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING)
+          ) {
+            upstream.close();
+          }
+        },
+      };
+      coordinator.registerNekoSocket(registeredSocket);
 
       const INTERACTIVE_CONTROL_EVENTS = new Set([
         'control/buttondown',
@@ -262,9 +301,13 @@ export function registerNekoRoutes(
         return inFlightClaim;
       };
 
-      const handleClientMessage = (data: WebSocket.RawData) => {
+      const handleClientMessage = (data: WebSocket.RawData, isBinary: boolean) => {
+        if (!isSessionActive(db, session.sessionId) || !hasRoomAccess(db, session, roomId)) {
+          registeredSocket.close();
+          return;
+        }
         if (!upstream || upstream.readyState !== WebSocket.OPEN) {
-          pendingClientMessages.push(data);
+          pendingClientMessages.push({ data, isBinary });
           return;
         }
         let parsedEvent: string | undefined;
@@ -274,51 +317,64 @@ export function registerNekoRoutes(
           parsedEvent = parsed.event;
         } catch {
           const latestPerms = getMemberPermissions(db, roomId, session);
-          if (!latestPerms.canControl && Buffer.isBuffer(data)) {
+          if (!latestPerms.canControl && isBinary) {
             return;
           }
         }
 
-        if (parsedEvent && parsedEvent.startsWith('control/')) {
+        const isPrivilegedPrefix =
+          parsedEvent &&
+          (parsedEvent.startsWith('control/') ||
+            parsedEvent.startsWith('screen/') ||
+            parsedEvent.startsWith('keyboard/') ||
+            parsedEvent.startsWith('admin/') ||
+            parsedEvent.startsWith('broadcast/'));
+
+        if (isPrivilegedPrefix && parsedEvent) {
           const latestPerms = getMemberPermissions(db, roomId, session);
           if (!latestPerms.canControl) {
             return;
           }
 
-          controlQueue = controlQueue
-            .then(async () => {
-              if (!upstream || upstream.readyState !== WebSocket.OPEN || closedByClient) return;
+          if (parsedEvent.startsWith('control/')) {
+            controlQueue = controlQueue
+              .then(async () => {
+                if (!upstream || upstream.readyState !== WebSocket.OPEN || closedByClient) return;
 
-              if (parsedEvent === 'control/take') {
-                await ensureHostControl();
-                return;
-              }
+                if (parsedEvent === 'control/take') {
+                  await ensureHostControl();
+                  return;
+                }
 
-              if (parsedEvent === 'control/release') {
-                isCurrentHost = false;
-                upstream.send(data);
-                return;
-              }
+                if (parsedEvent === 'control/release') {
+                  isCurrentHost = false;
+                  upstream.send(data, { binary: isBinary });
+                  return;
+                }
 
-              if (INTERACTIVE_CONTROL_EVENTS.has(parsedEvent) && !isCurrentHost) {
-                await ensureHostControl();
-              }
+                if (INTERACTIVE_CONTROL_EVENTS.has(parsedEvent) && !isCurrentHost) {
+                  await ensureHostControl();
+                }
 
-              if (upstream && upstream.readyState === WebSocket.OPEN && !closedByClient) {
-                upstream.send(data);
-              }
-            })
-            .catch(() => {});
-          return;
+                if (upstream && upstream.readyState === WebSocket.OPEN && !closedByClient) {
+                  upstream.send(data, { binary: isBinary });
+                }
+              })
+              .catch(() => {});
+            return;
+          }
         }
 
-        upstream.send(data);
+        upstream.send(data, { binary: isBinary });
       };
 
-      socket.on('message', handleClientMessage);
+      socket.on('message', (data, isBinary) => {
+        handleClientMessage(data, isBinary);
+      });
 
       socket.on('close', () => {
         closedByClient = true;
+        coordinator.unregisterNekoSocket(registeredSocket);
         if (
           upstream &&
           (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING)
@@ -360,17 +416,17 @@ export function registerNekoRoutes(
             while (pendingClientMessages.length > 0) {
               const queued = pendingClientMessages.shift();
               if (queued !== undefined) {
-                handleClientMessage(queued);
+                handleClientMessage(queued.data, queued.isBinary);
               }
             }
           });
 
-          upstream.on('message', (data: WebSocket.RawData) => {
+          upstream.on('message', (data: WebSocket.RawData, isBinary: boolean) => {
             if (socket.readyState === WebSocket.OPEN) {
-              socket.send(data);
+              socket.send(data, { binary: isBinary });
             }
 
-            if (typeof data === 'string' || (Buffer.isBuffer(data) && data.length < 65536)) {
+            if (!isBinary || (Buffer.isBuffer(data) && data.length < 65536)) {
               try {
                 const raw = typeof data === 'string' ? data : data.toString('utf8');
                 const msg = JSON.parse(raw) as {
@@ -380,13 +436,14 @@ export function registerNekoRoutes(
                     has_host?: boolean;
                     host_id?: string;
                     control_host?: { has_host?: boolean; host_id?: string };
+                    control?: { has_host?: boolean; host_id?: string };
                   };
                 };
                 if (msg.event === 'system/init' && msg.payload) {
                   if (typeof msg.payload.session_id === 'string') {
                     nekoSessionId = msg.payload.session_id;
                   }
-                  const ch = msg.payload.control_host;
+                  const ch = msg.payload.control_host ?? msg.payload.control;
                   if (ch && nekoSessionId) {
                     isCurrentHost = Boolean(ch.has_host && ch.host_id === nekoSessionId);
                   }
@@ -402,17 +459,20 @@ export function registerNekoRoutes(
           });
 
           upstream.on('close', () => {
+            coordinator.unregisterNekoSocket(registeredSocket);
             if (socket.readyState === WebSocket.OPEN) {
               socket.close();
             }
           });
 
           upstream.on('error', () => {
+            coordinator.unregisterNekoSocket(registeredSocket);
             if (socket.readyState === WebSocket.OPEN) {
               socket.close(1011, 'Neko upstream unreachable');
             }
           });
         } catch {
+          coordinator.unregisterNekoSocket(registeredSocket);
           if (socket.readyState === WebSocket.OPEN) {
             socket.close(1011, 'Neko login error');
           }

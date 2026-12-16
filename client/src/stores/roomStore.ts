@@ -53,6 +53,7 @@ interface RoomUIState {
   applyPlaybackState: (payload: PlaybackBroadcastPayload) => void;
   addLiveStroke: (stroke: Stroke) => void;
   popLastOwnStroke: (memberKey: string) => void;
+  removeLiveStroke: (strokeId: string) => void;
   clearLiveStrokes: () => void;
   addAnnotation: (annotation: SavedAnnotation) => void;
   updateAnnotation: (annotation: SavedAnnotation) => void;
@@ -166,6 +167,14 @@ export const useRoomStore = create<RoomUIState>((set) => ({
         }
       }
       return { snapshot: { ...s.snapshot, liveStrokes: list } };
+    }),
+
+  removeLiveStroke: (strokeId) =>
+    set((s) => {
+      if (!s.snapshot) return s;
+      const next = s.snapshot.liveStrokes.filter((st) => st.id !== strokeId);
+      if (next.length === s.snapshot.liveStrokes.length) return s;
+      return { snapshot: { ...s.snapshot, liveStrokes: next } };
     }),
 
   clearLiveStrokes: () =>

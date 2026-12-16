@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useAuthStore } from './stores/authStore.js';
 import { AuthPage } from './pages/AuthPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
@@ -35,7 +35,7 @@ export function App() {
     void fetchMe();
   }, [fetchMe]);
 
-  const openRoom = (code: string) => {
+  const openRoom = useCallback((code: string) => {
     const clean = code.trim().toUpperCase();
     setActiveRoomCode(clean);
     setPendingJoinCode(undefined);
@@ -43,7 +43,13 @@ export function App() {
     url.searchParams.delete('join');
     url.searchParams.set('room', clean);
     window.history.replaceState({}, '', url.toString());
-  };
+  }, []);
+
+  useEffect(() => {
+    if (initialized && session && pendingJoinCode && !activeRoomCode) {
+      openRoom(pendingJoinCode);
+    }
+  }, [initialized, session, pendingJoinCode, activeRoomCode, openRoom]);
 
   const backToDashboard = () => {
     setActiveRoomCode(null);
@@ -90,6 +96,9 @@ export function App() {
           roomCode={activeRoomCode}
           onBack={backToDashboard}
           onRequireGuestJoin={(code) => {
+            if (session.role === 'guest') {
+              useAuthStore.setState({ session: null });
+            }
             setPendingJoinCode(code);
             setActiveRoomCode(null);
           }}

@@ -76,9 +76,14 @@ export function clearOfflineSessionHint(): void {
   }
 }
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+const annotationCacheSeq = new Map<string, number>();
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      dbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -95,9 +100,23 @@ function openDb(): Promise<IDBDatabase> {
         annStore.createIndex('by_owner_room', ['ownerKey', 'roomId'], { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
   });
+  return dbPromise;
 }
 
 async function fetchPreviewAsDataUrl(previewUrl: string): Promise<string | null> {
@@ -138,6 +157,10 @@ export async function cacheAnnotationsForOffline(
   annotations: SavedAnnotation[]
 ): Promise<void> {
   if (!ownerKey) return;
+  const seqKey = makeOfflineCacheKey(ownerKey, roomId);
+  const seq = (annotationCacheSeq.get(seqKey) ?? 0) + 1;
+  annotationCacheSeq.set(seqKey, seq);
+
   try {
     const db = await openDb();
     // Pre-fetch previews before opening write transaction
@@ -163,6 +186,10 @@ export async function cacheAnnotationsForOffline(
       });
     }
 
+    if (annotationCacheSeq.get(seqKey) !== seq) {
+      return; // A newer annotation cache write supersedes this one
+    }
+
     const tx = db.transaction('annotations', 'readwrite');
     const store = tx.objectStore('annotations');
     const index = store.index('by_owner_room');
@@ -175,6 +202,21 @@ export async function cacheAnnotationsForOffline(
         store.put(rec);
       }
     };
+  } catch {
+    // ignore
+  }
+}
+
+export async function pruneCachedRooms(ownerKey: string, activeRoomIds: string[]): Promise<void> {
+  if (!ownerKey) return;
+  try {
+    const activeSet = new Set(activeRoomIds);
+    const cached = await getCachedRooms(ownerKey);
+    for (const rec of cached) {
+      if (!activeSet.has(rec.room.id)) {
+        await removeRoomFromOfflineCache(ownerKey, rec.room.id);
+      }
+    }
   } catch {
     // ignore
   }

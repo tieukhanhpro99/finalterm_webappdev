@@ -399,16 +399,27 @@ export function AnnotationCanvas({
     pointerDownRef.current = false;
     invalidate.current();
 
-    if (drawTool === 'laser') {
-      onLaserEnd();
+    const activeStroke = activeStrokeRef.current;
+    if (!activeStroke) {
+      if (drawTool === 'laser') {
+        onLaserEnd();
+      }
       return;
     }
 
-    if (activeStrokeRef.current && activeStrokeRef.current.points.length > 0) {
-      onCommitStroke(activeStrokeRef.current);
-      activeStrokeRef.current = null;
+    if (activeStroke.points.length > 0) {
+      onCommitStroke(activeStroke);
     }
+    activeStrokeRef.current = null;
   };
+
+  useEffect(() => {
+    if (stageMode !== 'annotate' || !canDraw) {
+      pointerDownRef.current = false;
+      activeStrokeRef.current = null;
+      invalidate.current();
+    }
+  }, [stageMode, canDraw]);
 
   const interactive = stageMode === 'annotate' && canDraw;
 

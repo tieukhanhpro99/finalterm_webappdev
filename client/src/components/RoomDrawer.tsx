@@ -116,8 +116,8 @@ interface Props {
     patch: { resolved?: boolean; category?: AnnotationCategory },
   ) => Promise<void>;
   onReplyAnnotation: (annotationId: string, message: string) => Promise<void>;
-  onDeleteAnnotation: (annotationId: string) => void;
-  onDeleteMedia: (mediaId: string) => void;
+  onDeleteAnnotation: (annotationId: string) => Promise<void>;
+  onDeleteMedia: (mediaId: string) => Promise<void>;
   onTogglePermission: (memberKey: string, patch: { canDraw?: boolean; canControl?: boolean }) => void;
   onKickMember: (memberKey: string) => Promise<void>;
   onSendChat: (content: string) => Promise<void>;
@@ -137,8 +137,9 @@ function formatAnnotationBadge(
   ann: SavedAnnotation,
   mediaAssets: MediaAsset[],
   pageLabel: string,
+  imageFrameLabel: string,
 ): string {
-  if (ann.timestampSec === null) return 'Ảnh / Khung hình';
+  if (ann.timestampSec === null) return imageFrameLabel;
   const asset = ann.mediaId ? mediaAssets.find((m) => m.id === ann.mediaId) : undefined;
   if (asset?.kind === 'document') {
     return `${pageLabel} ${Math.max(1, Math.round(ann.timestampSec))}`;
@@ -310,6 +311,9 @@ export function RoomDrawer({
   const [annSort, setAnnSort] = useState<'pos' | 'newest'>('pos');
   const [expandedRepliesId, setExpandedRepliesId] = useState<string | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [sendingReplyId, setSendingReplyId] = useState<string | null>(null);
+  const [sendingProposalId, setSendingProposalId] = useState<string | null>(null);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
@@ -480,6 +484,23 @@ export function RoomDrawer({
           </button>
         </div>
 
+        {drawerError && (
+          <div
+            role="alert"
+            className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-[12px] bg-[var(--red-tint)] px-3 py-2 text-[12px] font-medium text-[var(--red-text)]"
+          >
+            <span>{drawerError}</span>
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              onClick={() => setDrawerError(null)}
+              className="shrink-0 opacity-75 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Tab Content (Content Layer) */}
         <div key={tab} className={`panel-content panel-${tab}`}>
           {tab === 'annotations' && (
@@ -531,13 +552,22 @@ export function RoomDrawer({
                   )}
                 </div>
               ) : (
-                filteredNotes
+                [...filteredNotes]
                   .sort((a, b) => {
-                    if (annSort === 'newest') return b.createdAt - a.createdAt;
-                    if (a.mediaId === b.mediaId && a.timestampSec !== null && b.timestampSec !== null) {
-                      return a.timestampSec - b.timestampSec;
+                    if (annSort === 'newest') {
+                      return b.createdAt - a.createdAt || a.id.localeCompare(b.id);
                     }
-                    return b.createdAt - a.createdAt;
+                    const mediaCmp = (a.mediaId ?? '').localeCompare(b.mediaId ?? '');
+                    if (mediaCmp !== 0) return mediaCmp;
+                    const aHasPos = a.timestampSec !== null;
+                    const bHasPos = b.timestampSec !== null;
+                    if (aHasPos && bHasPos) {
+                      const diff = (a.timestampSec as number) - (b.timestampSec as number);
+                      if (diff !== 0) return diff;
+                    } else if (aHasPos !== bHasPos) {
+                      return aHasPos ? -1 : 1;
+                    }
+                    return b.createdAt - a.createdAt || a.id.localeCompare(b.id);
                   })
                   .map((ann) => {
                     const canLocalInspect =
@@ -564,7 +594,7 @@ export function RoomDrawer({
                             <MiniStrokePreview annotation={ann} />
                             <span className="apple-glass-clear absolute bottom-2 left-2 flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold">
                               <Clock className="h-3 w-3" />
-                              {formatAnnotationBadge(ann, mediaAssets, t('docPageLabel'))}
+                              {formatAnnotationBadge(ann, mediaAssets, t('docPageLabel'), t('imageFrameBadge'))}
                             </span>
                             <span className="apple-glass-clear absolute right-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-semibold">
                               {t(`cat_${ann.category ?? 'feedback'}`)}
@@ -594,7 +624,12 @@ export function RoomDrawer({
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void onUpdateAnnotation(ann.id, { resolved: !ann.resolved })
+                                    void onUpdateAnnotation(ann.id, { resolved: !ann.resolved }).catch(
+                                      (err: unknown) =>
+                                        setDrawerError(
+                                          err instanceof Error ? err.message : 'Không thể cập nhật ghi chú.'
+                                        )
+                                    )
                                   }
                                   aria-label={ann.resolved ? t('reopenNoteBtn') : t('resolveNoteBtn')}
                                   title={ann.resolved ? t('reopenNoteBtn') : t('resolveNoteBtn')}
@@ -608,7 +643,13 @@ export function RoomDrawer({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => onDeleteAnnotation(ann.id)}
+                                  onClick={() =>
+                                    void onDeleteAnnotation(ann.id).catch((err: unknown) =>
+                                      setDrawerError(
+                                        err instanceof Error ? err.message : 'Không thể xóa ghi chú.'
+                                      )
+                                    )
+                                  }
                                   aria-label={t('deleteNote')}
                                   title={t('deleteNote')}
                                   className="apple-hit-target flex h-8 w-8 items-center justify-center rounded-full text-[var(--label-2)] hover:bg-[var(--red-tint)] hover:text-[var(--red-text)]"
@@ -666,17 +707,29 @@ export function RoomDrawer({
                                 {ann.mediaId && (
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    disabled={sendingProposalId === ann.id}
+                                    onClick={async () => {
+                                      if (sendingProposalId === ann.id) return;
+                                      setSendingProposalId(ann.id);
+                                      setDrawerError(null);
                                       const asset = mediaAssets.find((m) => m.id === ann.mediaId);
-                                      void onProposeView({
-                                        sourceType: asset?.kind ?? 'image',
-                                        mediaId: ann.mediaId,
-                                        positionSec: ann.timestampSec,
-                                        annotationId: ann.id,
-                                        note: ann.message,
-                                      });
+                                      try {
+                                        await onProposeView({
+                                          sourceType: asset?.kind ?? 'image',
+                                          mediaId: ann.mediaId,
+                                          positionSec: ann.timestampSec,
+                                          annotationId: ann.id,
+                                          note: ann.message,
+                                        });
+                                      } catch (err: unknown) {
+                                        setDrawerError(
+                                          err instanceof Error ? err.message : 'Không thể gửi lời mời xem.'
+                                        );
+                                      } finally {
+                                        setSendingProposalId((cur) => (cur === ann.id ? null : cur));
+                                      }
                                     }}
-                                    className="apple-btn-tinted min-h-[28px] bg-[var(--blue-tint)] px-2.5 py-1 text-[11px] text-[var(--blue-text)]"
+                                    className="apple-btn-tinted min-h-[28px] bg-[var(--blue-tint)] px-2.5 py-1 text-[11px] text-[var(--blue-text)] disabled:opacity-50"
                                   >
                                     <Share2 className="h-3 w-3" />
                                     {t('proposeShortBtn')}
@@ -708,9 +761,19 @@ export function RoomDrawer({
                                 onSubmit={async (e) => {
                                   e.preventDefault();
                                   const draft = (replyDrafts[ann.id] ?? '').trim();
-                                  if (!draft) return;
-                                  await onReplyAnnotation(ann.id, draft);
-                                  setReplyDrafts((prev) => ({ ...prev, [ann.id]: '' }));
+                                  if (!draft || sendingReplyId === ann.id) return;
+                                  setSendingReplyId(ann.id);
+                                  setDrawerError(null);
+                                  try {
+                                    await onReplyAnnotation(ann.id, draft);
+                                    setReplyDrafts((prev) => ({ ...prev, [ann.id]: '' }));
+                                  } catch (err: unknown) {
+                                    setDrawerError(
+                                      err instanceof Error ? err.message : 'Không thể gửi phản hồi.'
+                                    );
+                                  } finally {
+                                    setSendingReplyId((cur) => (cur === ann.id ? null : cur));
+                                  }
                                 }}
                                 className="flex items-center gap-1.5"
                               >
@@ -729,7 +792,7 @@ export function RoomDrawer({
                                 <button
                                   type="submit"
                                   aria-label="Gửi trả lời"
-                                  disabled={!(replyDrafts[ann.id] ?? '').trim()}
+                                  disabled={!(replyDrafts[ann.id] ?? '').trim() || sendingReplyId === ann.id}
                                   className="apple-btn-prominent apple-hit-target h-8 min-h-[32px] w-8 shrink-0 p-0"
                                 >
                                   <Send className="h-3.5 w-3.5" />
@@ -803,7 +866,13 @@ export function RoomDrawer({
                             {isHost && (
                               <button
                                 type="button"
-                                onClick={() => onDeleteMedia(asset.id)}
+                                onClick={() =>
+                                  void onDeleteMedia(asset.id).catch((err: unknown) =>
+                                    setDrawerError(
+                                      err instanceof Error ? err.message : 'Không thể xóa tệp.'
+                                    )
+                                  )
+                                }
                                 aria-label={t('deleteFileTitle')}
                                 title={t('deleteFileTitle')}
                                 className="apple-hit-target flex h-8 w-8 items-center justify-center rounded-full text-[var(--label-2)] hover:bg-[var(--red-tint)] hover:text-[var(--red-text)]"
@@ -1013,7 +1082,13 @@ export function RoomDrawer({
                     {isHost && !nekoActive && (
                       <button
                         type="button"
-                        onClick={() => void onResetRoomBrowser()}
+                        onClick={() =>
+                          void onResetRoomBrowser().catch((err: unknown) =>
+                            setDrawerError(
+                              err instanceof Error ? err.message : 'Không thể đặt lại trình duyệt phòng.'
+                            )
+                          )
+                        }
                         className="apple-list-row w-full justify-center text-[12px] font-semibold text-[var(--red-text)] hover:bg-[var(--red-tint)]"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
@@ -1282,7 +1357,13 @@ export function RoomDrawer({
                         </label>
                         <button
                           type="button"
-                          onClick={() => void onKickMember(m.memberKey)}
+                          onClick={() =>
+                            void onKickMember(m.memberKey).catch((err: unknown) =>
+                              setDrawerError(
+                                err instanceof Error ? err.message : 'Không thể mời thành viên ra.'
+                              )
+                            )
+                          }
                           aria-label={t('kickMemberTitle')}
                           title={t('kickMemberTitle')}
                           className="apple-hit-target flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill-2)] text-[var(--label-2)] hover:bg-[var(--red-tint)] hover:text-[var(--red-text)]"

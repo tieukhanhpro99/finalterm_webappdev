@@ -8,14 +8,15 @@
 ### 1.1 Mở cổng trên Oracle VCN Security List
 Trong **OCI Console -> Networking -> Virtual Cloud Networks -> Subnet -> Security Lists -> Ingress Rules**, thêm các rule:
 - `TCP 80` và `TCP 443` từ `0.0.0.0/0` (HTTPS/WSS qua Caddy)
-- `UDP 52000` từ `0.0.0.0/0` (WebRTC media qua `NEKO_WEBRTC_UDPMUX`)
-- *(Tùy chọn nếu dùng TURN fallback)* `UDP/TCP 3478` và `UDP 49152-49252` từ `0.0.0.0/0`
+- `UDP 52000-52003` và `TCP 52000-52003` từ `0.0.0.0/0` (WebRTC media cho tối đa `NEKO_MAX_CONTAINERS=4` phòng qua `NEKO_WEBRTC_UDPMUX`/`TCPMUX`)
+- *(Tùy chọn nếu dùng TURN fallback)* `UDP/TCP 3478` và `UDP 49152-49200` từ `0.0.0.0/0`
 
 ### 1.2 Mở cổng trên `iptables` hiện có của VM Ubuntu
 ```bash
 sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
 sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-sudo iptables -I INPUT 6 -p udp --dport 52000 -j ACCEPT
+sudo iptables -I INPUT 6 -p udp --dport 52000:52003 -j ACCEPT
+sudo iptables -I INPUT 6 -p tcp --dport 52000:52003 -j ACCEPT
 sudo netfilter-persistent save
 ```
 

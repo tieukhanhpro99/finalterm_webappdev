@@ -14,11 +14,12 @@ import type { FauveStoragePaths } from '../../db.js';
 import type { DockerNekoOrchestrator } from '../neko/dockerOrchestrator.js';
 import { getRoomBrowserDiskKey, releaseNekoSession } from '../neko/profileManager.js';
 import {
-  assertRoomAccess,
   getSessionFromRequest,
+  hasRoomAccess,
   requireHostUser,
   requireSession,
 } from '../auth/guards.js';
+import { kickMemberSocketsFromRoom } from '../../sockets/index.js';
 import {
   buildRoomSnapshot,
   getRoomMembers,
@@ -117,11 +118,14 @@ export function registerRoomRoutes(
     return reply.send({ rooms });
   });
 
-  fastify.post<{ Body: { name?: string } }>('/api/rooms', async (req, reply) => {
+  fastify.post<{ Body: { name?: unknown } }>('/api/rooms', async (req, reply) => {
     const session = requireHostUser(db, req, reply);
     if (!session || !session.userId) return;
 
-    const name = (req.body?.name ?? '').trim() || `Phòng của ${session.displayName}`;
+    if (req.body?.name !== undefined && typeof req.body.name !== 'string') {
+      return reply.code(400).send({ error: 'Tên phòng không hợp lệ.' });
+    }
+    const name = ((req.body?.name as string | undefined) ?? '').trim().slice(0, 60) || `Phòng của ${session.displayName}`;
     const roomId = crypto.randomUUID();
     const code = generateRoomCode(db);
     const now = Date.now();
@@ -174,12 +178,8 @@ export function registerRoomRoutes(
       createdAt: row.created_at,
     };
 
-    if (!session) {
+    if (!session || !hasRoomAccess(db, session, row.id)) {
       return reply.send({ room: publicInfo, requiresJoin: true });
-    }
-
-    if (!assertRoomAccess(db, session, row.id, reply)) {
-      return;
     }
 
     const snapshot = buildRoomSnapshot(db, coordinator, config, row.id);
@@ -224,6 +224,10 @@ export function registerRoomRoutes(
       `UPDATE room_members SET can_draw = ?, can_control = ? WHERE room_id = ? AND member_key = ?`
     ).run(nextDraw, nextControl, roomId, memberKey);
 
+    if (nextControl === 0) {
+      coordinator.closeNekoSocketsByRoomMember(roomId, memberKey);
+    }
+
     const members = getRoomMembers(db, coordinator, roomId);
     getIO()?.to(roomId).emit('members:updated', members);
     return reply.send({ members });
@@ -231,13 +235,16 @@ export function registerRoomRoutes(
 
   fastify.patch<{
     Params: { roomId: string };
-    Body: { name?: string };
+    Body: { name?: unknown };
   }>('/api/rooms/:roomId', async (req, reply) => {
     const session = requireHostUser(db, req, reply);
     if (!session || !session.userId) return;
 
+    if (req.body?.name !== undefined && typeof req.body.name !== 'string') {
+      return reply.code(400).send({ error: 'Tên phòng không hợp lệ.' });
+    }
     const { roomId } = req.params;
-    const name = (req.body?.name ?? '').trim();
+    const name = ((req.body?.name as string | undefined) ?? '').trim();
     if (name.length < 1 || name.length > 60) {
       return reply.code(400).send({ error: 'Tên phòng cần dài 1–60 ký tự.' });
     }
@@ -445,6 +452,10 @@ export function registerRoomRoutes(
       }
 
       io?.to(roomId).emit('member:kicked', { memberKey });
+      if (io) {
+        kickMemberSocketsFromRoom(io, coordinator, roomId, memberKey);
+      }
+      coordinator.closeNekoSocketsByRoomMember(roomId, memberKey);
       const members = getRoomMembers(db, coordinator, roomId);
       io?.to(roomId).emit('members:updated', members);
 

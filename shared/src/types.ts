@@ -267,6 +267,7 @@ export interface ClientToServerEvents {
     payload: { roomId: string },
     ack?: (res: SocketAck<RoomSnapshot>) => void
   ) => void;
+  'room:leave': (payload: { roomId: string }) => void;
   'stage:set-source': (
     payload: { roomId: string; sourceType: StageSourceType; mediaId?: string | null },
     ack?: (res: SocketAck) => void
@@ -279,6 +280,10 @@ export interface ClientToServerEvents {
   'laser:end': (payload: { roomId: string }) => void;
   'draw:live-stroke': (
     payload: { roomId: string; stroke: Stroke },
+    ack?: (res: SocketAck) => void
+  ) => void;
+  'draw:undo-live': (
+    payload: { roomId: string },
     ack?: (res: SocketAck) => void
   ) => void;
   'draw:clear-live': (
@@ -357,6 +362,7 @@ export interface ServerToClientEvents {
   'laser:move': (payload: LaserPayload) => void;
   'laser:end': (payload: { memberKey: string }) => void;
   'draw:live-stroke': (stroke: Stroke) => void;
+  'draw:stroke-removed': (payload: { strokeId: string }) => void;
   'draw:clear-live': () => void;
   'annotation:created': (annotation: SavedAnnotation) => void;
   'annotation:updated': (annotation: SavedAnnotation) => void;

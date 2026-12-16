@@ -34,6 +34,26 @@ export interface ServerConfig {
   turnCredential: string;
 }
 
+function parseEnvInt(
+  override: number | undefined,
+  rawEnv: string | undefined,
+  fallback: number,
+  allowZero = false
+): number {
+  if (override !== undefined) {
+    return Number.isFinite(override) && (allowZero ? override >= 0 : override > 0)
+      ? override
+      : fallback;
+  }
+  if (rawEnv !== undefined && rawEnv.trim() !== '') {
+    const n = Number(rawEnv);
+    if (Number.isFinite(n) && (allowZero ? n >= 0 : n > 0)) {
+      return n;
+    }
+  }
+  return fallback;
+}
+
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
   const dataDir = path.resolve(overrides.dataDir ?? process.env.DATA_DIR ?? './data');
   const rawMode = (overrides.nekoMode ?? process.env.NEKO_MODE ?? 'demo').toLowerCase();
@@ -41,26 +61,36 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     rawMode === 'single' || rawMode === 'docker' ? rawMode : 'demo';
 
   return {
-    port: Number(overrides.port ?? process.env.PORT ?? 3001),
+    port: parseEnvInt(overrides.port, process.env.PORT, 3001, true),
     host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
     dataDir,
     cookieSecure:
       overrides.cookieSecure ??
       (process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : false),
-    maxImageBytes: Number(
-      overrides.maxImageBytes ?? process.env.MAX_IMAGE_BYTES ?? 10 * 1024 * 1024
+    maxImageBytes: parseEnvInt(
+      overrides.maxImageBytes,
+      process.env.MAX_IMAGE_BYTES,
+      10 * 1024 * 1024
     ),
-    maxMp4Bytes: Number(
-      overrides.maxMp4Bytes ?? process.env.MAX_MP4_BYTES ?? 500 * 1024 * 1024
+    maxMp4Bytes: parseEnvInt(
+      overrides.maxMp4Bytes,
+      process.env.MAX_MP4_BYTES,
+      500 * 1024 * 1024
     ),
-    maxDocumentBytes: Number(
-      overrides.maxDocumentBytes ?? process.env.MAX_DOCUMENT_BYTES ?? 50 * 1024 * 1024
+    maxDocumentBytes: parseEnvInt(
+      overrides.maxDocumentBytes,
+      process.env.MAX_DOCUMENT_BYTES,
+      50 * 1024 * 1024
     ),
-    maxDocumentPages: Number(
-      overrides.maxDocumentPages ?? process.env.MAX_DOCUMENT_PAGES ?? 60
+    maxDocumentPages: parseEnvInt(
+      overrides.maxDocumentPages,
+      process.env.MAX_DOCUMENT_PAGES,
+      60
     ),
-    userQuotaBytes: Number(
-      overrides.userQuotaBytes ?? process.env.USER_QUOTA_BYTES ?? 2 * 1024 * 1024 * 1024
+    userQuotaBytes: parseEnvInt(
+      overrides.userQuotaBytes,
+      process.env.USER_QUOTA_BYTES,
+      2 * 1024 * 1024 * 1024
     ),
     sessionTtlMs: overrides.sessionTtlMs ?? 7 * 24 * 60 * 60 * 1000,
     guestSessionTtlMs: overrides.guestSessionTtlMs ?? 24 * 60 * 60 * 1000,
@@ -72,15 +102,19 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     nekoUserPassword:
       overrides.nekoUserPassword ?? process.env.NEKO_USER_PASSWORD ?? 'fauve-user',
     nekoImage:
-      overrides.nekoImage ?? process.env.NEKO_IMAGE ?? 'ghcr.io/m1k1o/neko/brave:3',
+      overrides.nekoImage ?? process.env.NEKO_IMAGE ?? 'ghcr.io/m1k1o/neko/google-chrome:3',
     nekoPublicIp:
       overrides.nekoPublicIp ?? process.env.ORACLE_PUBLIC_IP ?? '127.0.0.1',
-    nekoPortStart: Number(overrides.nekoPortStart ?? process.env.NEKO_PORT_START ?? 52000),
-    nekoMaxContainers: Number(
-      overrides.nekoMaxContainers ?? process.env.NEKO_MAX_CONTAINERS ?? 4
+    nekoPortStart: parseEnvInt(overrides.nekoPortStart, process.env.NEKO_PORT_START, 52000),
+    nekoMaxContainers: parseEnvInt(
+      overrides.nekoMaxContainers,
+      process.env.NEKO_MAX_CONTAINERS,
+      4
     ),
-    nekoIdleTimeoutMs: Number(
-      overrides.nekoIdleTimeoutMs ?? process.env.NEKO_IDLE_TIMEOUT_MS ?? 15 * 60 * 1000
+    nekoIdleTimeoutMs: parseEnvInt(
+      overrides.nekoIdleTimeoutMs,
+      process.env.NEKO_IDLE_TIMEOUT_MS,
+      15 * 60 * 1000
     ),
     dockerSocketPath:
       overrides.dockerSocketPath ?? process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock',

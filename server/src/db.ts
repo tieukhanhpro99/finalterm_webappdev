@@ -40,6 +40,7 @@ export function initDatabase(dataDir: string): { db: DatabaseSync; paths: FauveS
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
 
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -271,6 +272,14 @@ export function initDatabase(dataDir: string): { db: DatabaseSync; paths: FauveS
 
   db.prepare(`UPDATE media_assets SET status = 'error' WHERE status = 'uploading'`).run();
   db.prepare(`UPDATE browser_profiles SET active_room_id = NULL, locked_at = NULL`).run();
+  db.prepare(
+    `UPDATE rooms
+     SET current_source_type = 'none',
+         current_media_id = NULL,
+         playback_paused = 1,
+         playback_ref_pos = 0
+     WHERE current_source_type = 'screenshare'`
+  ).run();
 
   return { db, paths };
 }

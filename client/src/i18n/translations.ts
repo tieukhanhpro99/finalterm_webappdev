@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { create } from 'zustand';
 
 export type Lang = 'vi' | 'en';
@@ -291,6 +292,29 @@ const translations = {
     roomActions: 'Thao tác với phòng',
     hostedBy: 'Chủ phòng',
     yourInk: 'Màu mực của bạn',
+    localPreviewBadge: 'Xem trước cục bộ (chỉ Host)',
+    closePreviewBtn: 'Đóng xem trước',
+    unmuteScreenBtn: 'Bật âm thanh màn hình chia sẻ',
+    tapSyncPlayBtn: 'Chạm để đồng bộ & phát cùng phòng',
+    mp4DecodeError:
+      'Trình duyệt không phát được video MP4 này. Hãy xuất lại video theo chuẩn MP4 (H.264 + AAC, fast-start).',
+    kbShortBtn: 'Phím',
+    iosToolbarTipPrefix: 'Mẹo iPhone Safari: bấm menu trên thanh URL Safari →',
+    iosToolbarTipHighlight: 'Ẩn thanh công cụ',
+    iosToolbarTipSuffix: 'để xem tràn màn hình.',
+    youBadge: 'Bạn',
+    imageFrameBadge: 'Ảnh / Khung hình',
+    cameraEnableFailed: 'Không thể bật camera.',
+    micCameraPrefix: 'Không mở được Micro/Camera',
+    micCameraFallback: 'Không có quyền truy cập Micro/Camera.',
+    screenShareUnsupported:
+      'Trình duyệt hiện tại không hỗ trợ chia sẻ màn hình (getDisplayMedia).',
+    screenShareStartError: 'Không thể bắt đầu chia sẻ màn hình.',
+    screenShareGenericError: 'Lỗi chia sẻ màn hình.',
+    uploadCancelled: 'Đã hủy bởi người dùng.',
+    uploadUnsupportedType:
+      'Chỉ hỗ trợ ảnh (JPEG/PNG), video MP4 và tài liệu (PDF/PPT/Word/Excel).',
+    uploadResumeFailed: 'Không thể kết nối máy chủ để tiếp tục tải.',
   },
   en: {
     videoPosition: 'Video position',
@@ -549,15 +573,40 @@ const translations = {
     roomActions: 'Room Actions',
     hostedBy: 'Host',
     yourInk: 'Your ink',
+    localPreviewBadge: 'Local preview (Host only)',
+    closePreviewBtn: 'Close preview',
+    unmuteScreenBtn: 'Unmute shared screen',
+    tapSyncPlayBtn: 'Tap to sync & play with room',
+    mp4DecodeError:
+      'This browser cannot play this MP4. Re-export using standard H.264 + AAC with fast-start.',
+    kbShortBtn: 'Keys',
+    iosToolbarTipPrefix: 'iPhone Safari tip: tap the URL bar menu →',
+    iosToolbarTipHighlight: 'Hide Toolbar',
+    iosToolbarTipSuffix: 'for edge-to-edge viewing.',
+    youBadge: 'You',
+    imageFrameBadge: 'Image / Frame',
+    cameraEnableFailed: 'Could not turn on camera.',
+    micCameraPrefix: 'Could not open Mic/Camera',
+    micCameraFallback: 'Microphone/Camera permission denied.',
+    screenShareUnsupported:
+      'This browser does not support screen sharing (getDisplayMedia).',
+    screenShareStartError: 'Could not start screen share.',
+    screenShareGenericError: 'Screen share error.',
+    uploadCancelled: 'Cancelled by user.',
+    uploadUnsupportedType:
+      'Only JPEG/PNG images, MP4 video, and PDF/PPT/Word/Excel documents are supported.',
+    uploadResumeFailed: 'Could not reach server to resume upload.',
   },
 } as const;
 
 export type TranslationKey = keyof typeof translations.vi;
 
+export function tStatic(key: TranslationKey): string {
+  return translations[useI18nStore.getState().lang][key];
+}
+
 export function useT() {
   const lang = useI18nStore((s) => s.lang);
-  return {
-    lang,
-    t: (key: TranslationKey) => translations[lang][key],
-  };
+  const t = useCallback((key: TranslationKey) => translations[lang][key], [lang]);
+  return { lang, t };
 }

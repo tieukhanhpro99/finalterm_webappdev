@@ -65,15 +65,14 @@ export function useMp4Sync(params: {
       const currentDrift = video.currentTime - targetSec;
       setDriftMs(Math.round(currentDrift * 1000));
 
-      // A seek can fire canplay again. Let a slow device finish buffering before correcting drift.
       const ready = !video.seeking && video.readyState >= 3;
-      if (shouldSeek(currentDrift, immediate, ready, performance.now() - lastSeek.current)) {
-        if (
-          Number.isFinite(targetSec) &&
-          (!video.duration || targetSec <= video.duration)
-        ) {
+      const finiteDuration =
+        typeof video.duration === 'number' && Number.isFinite(video.duration) && video.duration > 0;
+      const seekTarget = finiteDuration ? Math.min(targetSec, video.duration) : targetSec;
+      if (shouldSeek(video.currentTime - seekTarget, immediate, ready, performance.now() - lastSeek.current)) {
+        if (Number.isFinite(seekTarget) && seekTarget >= 0) {
           lastSeek.current = performance.now();
-          video.currentTime = targetSec;
+          video.currentTime = seekTarget;
         }
       }
 
@@ -108,7 +107,18 @@ export function useMp4Sync(params: {
     void applyPlaybackNow(changed || caughtUp);
   }, [active, playback, lastBroadcastImmediate, detached, catchUpSeq, applyPlaybackNow]);
 
-  // Periodic drift monitor (every 1s) + liveTargetSec estimator while detached
+  // Re-apply immediate seek once video metadata becomes ready (handles paused/late-joiner seeks lost at readyState === 0)
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !active || detached) return;
+    const onLoadedMetadata = () => {
+      void applyPlaybackNow(true);
+    };
+    video.addEventListener('loadedmetadata', onLoadedMetadata);
+    return () => video.removeEventListener('loadedmetadata', onLoadedMetadata);
+  }, [videoRef, active, detached, applyPlaybackNow]);
+
+  // Periodic drift monitor (every 500ms) + liveTargetSec estimator while detached
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => {

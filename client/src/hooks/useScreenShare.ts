@@ -1,6 +1,7 @@
 import { preferLowDelay } from '../lib/streamQuality.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomMember, ScreenShareState, WebRtcStatsSnapshot } from '@fauve/shared';
+import { tStatic } from '../i18n/translations.js';
 import { api } from '../lib/api.js';
 import type { FauveSocket } from '../lib/socket.js';
 
@@ -23,10 +24,13 @@ export function useScreenShare(params: {
   const localStreamRef = useRef<MediaStream | null>(null);
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const viewerOfferSeqRef = useRef<Map<string, number>>(new Map());
   const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
   const iceLoadedRef = useRef(false);
 
   const isSharer = screenShare.active && screenShare.sharerKey === myMemberKey;
+  const isSharerRef = useRef(isSharer);
+  isSharerRef.current = isSharer;
 
   const ensureIceServers = useCallback(async () => {
     if (iceLoadedRef.current) return iceServersRef.current;
@@ -109,7 +113,13 @@ export function useScreenShare(params: {
 
   const createOfferForViewer = useCallback(
     async (viewerKey: string, stream: MediaStream, preset: 'motion' | 'detail') => {
+      const seq = (viewerOfferSeqRef.current.get(viewerKey) ?? 0) + 1;
+      viewerOfferSeqRef.current.set(viewerKey, seq);
+
       await ensureIceServers();
+      if (viewerOfferSeqRef.current.get(viewerKey) !== seq || localStreamRef.current !== stream) {
+        return;
+      }
       closePeer(viewerKey);
 
       const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
@@ -132,7 +142,9 @@ export function useScreenShare(params: {
 
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-          closePeer(viewerKey);
+          if (pcsRef.current.get(viewerKey) === pc) {
+            closePeer(viewerKey);
+          }
         }
       };
 
@@ -158,7 +170,7 @@ export function useScreenShare(params: {
     async (preset: 'motion' | 'detail' = 'motion', preferTab = false) => {
       setShareError(null);
       if (!navigator.mediaDevices?.getDisplayMedia) {
-        setShareError('Trình duyệt hiện tại không hỗ trợ chia sẻ màn hình (getDisplayMedia).');
+        setShareError(tStatic('screenShareUnsupported'));
         return;
       }
       try {
@@ -200,7 +212,7 @@ export function useScreenShare(params: {
           { roomId, hasAudio, preset },
           (ack) => {
             if (ack && !ack.ok) {
-              setShareError(ack.error ?? 'Không thể bắt đầu chia sẻ màn hình.');
+              setShareError(ack.error ?? tStatic('screenShareStartError'));
               stopLocalCapture();
               return;
             }
@@ -216,7 +228,7 @@ export function useScreenShare(params: {
           return;
         }
         setShareError(
-          err instanceof Error ? `Không thể chia sẻ màn hình: ${err.message}` : 'Lỗi chia sẻ màn hình.'
+          err instanceof Error ? `${tStatic('screenShareGenericError')}: ${err.message}` : tStatic('screenShareGenericError')
         );
       }
     },
@@ -259,9 +271,7 @@ export function useScreenShare(params: {
     const onViewerJoined = ({ viewerKey }: { viewerKey: string; viewerName: string }) => {
       const stream = localStreamRef.current;
       if (!stream) return;
-      if (!pcsRef.current.has(viewerKey)) {
-        void createOfferForViewer(viewerKey, stream, screenShare.preset);
-      }
+      void createOfferForViewer(viewerKey, stream, screenShare.preset);
     };
 
     const onSignal = async (payload: {
@@ -272,68 +282,81 @@ export function useScreenShare(params: {
     }) => {
       const { fromMemberKey, signalType, data } = payload;
 
-      if (signalType === 'offer') {
-        await ensureIceServers();
-        closePeer(fromMemberKey);
-        const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
-        pcsRef.current.set(fromMemberKey, pc);
-
-        pc.onicecandidate = (ev) => {
-          if (ev.candidate) {
-            socket.emit('screenshare:signal', {
-              roomId,
-              toMemberKey: fromMemberKey,
-              signalType: 'ice',
-              data: ev.candidate,
-            });
+      try {
+        if (signalType === 'offer') {
+          await ensureIceServers();
+          const savedIce = pendingIceRef.current.get(fromMemberKey) ?? [];
+          closePeer(fromMemberKey);
+          if (savedIce.length > 0) {
+            pendingIceRef.current.set(fromMemberKey, savedIce);
           }
-        };
+          const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+          pcsRef.current.set(fromMemberKey, pc);
 
-        pc.ontrack = (ev) => {
-          preferLowDelay(ev.receiver);
-          const incoming = ev.streams[0] ?? new MediaStream([ev.track]);
-          setRemoteStream(incoming);
-        };
+          pc.onicecandidate = (ev) => {
+            if (ev.candidate) {
+              socket.emit('screenshare:signal', {
+                roomId,
+                toMemberKey: fromMemberKey,
+                signalType: 'ice',
+                data: ev.candidate,
+              });
+            }
+          };
 
-        pc.onconnectionstatechange = () => {
-          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-            closePeer(fromMemberKey);
+          pc.ontrack = (ev) => {
+            preferLowDelay(ev.receiver);
+            const incoming = ev.streams[0] ?? new MediaStream([ev.track]);
+            setRemoteStream(incoming);
+          };
+
+          pc.onconnectionstatechange = () => {
+            if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+              if (pcsRef.current.get(fromMemberKey) === pc) {
+                closePeer(fromMemberKey);
+                if (pc.connectionState === 'failed') {
+                  setRemoteStream(null);
+                }
+              }
+            }
+          };
+
+          await pc.setRemoteDescription(new RTCSessionDescription(data as RTCSessionDescriptionInit));
+          const pending = pendingIceRef.current.get(fromMemberKey) ?? [];
+          pendingIceRef.current.delete(fromMemberKey);
+          for (const cand of pending) {
+            await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
           }
-        };
-
-        await pc.setRemoteDescription(new RTCSessionDescription(data as RTCSessionDescriptionInit));
-        const pending = pendingIceRef.current.get(fromMemberKey) ?? [];
-        pendingIceRef.current.delete(fromMemberKey);
-        for (const cand of pending) {
-          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit('screenshare:signal', {
+            roomId,
+            toMemberKey: fromMemberKey,
+            signalType: 'answer',
+            data: answer,
+          });
+        } else if (signalType === 'answer') {
+          const pc = pcsRef.current.get(fromMemberKey);
+          if (!pc) return;
+          await pc.setRemoteDescription(new RTCSessionDescription(data as RTCSessionDescriptionInit));
+          const pending = pendingIceRef.current.get(fromMemberKey) ?? [];
+          pendingIceRef.current.delete(fromMemberKey);
+          for (const cand of pending) {
+            await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          }
+        } else if (signalType === 'ice') {
+          const pc = pcsRef.current.get(fromMemberKey);
+          const cand = data as RTCIceCandidateInit;
+          if (pc && pc.remoteDescription) {
+            await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          } else {
+            const list = pendingIceRef.current.get(fromMemberKey) ?? [];
+            list.push(cand);
+            pendingIceRef.current.set(fromMemberKey, list);
+          }
         }
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit('screenshare:signal', {
-          roomId,
-          toMemberKey: fromMemberKey,
-          signalType: 'answer',
-          data: answer,
-        });
-      } else if (signalType === 'answer') {
-        const pc = pcsRef.current.get(fromMemberKey);
-        if (!pc) return;
-        await pc.setRemoteDescription(new RTCSessionDescription(data as RTCSessionDescriptionInit));
-        const pending = pendingIceRef.current.get(fromMemberKey) ?? [];
-        pendingIceRef.current.delete(fromMemberKey);
-        for (const cand of pending) {
-          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
-        }
-      } else if (signalType === 'ice') {
-        const pc = pcsRef.current.get(fromMemberKey);
-        const cand = data as RTCIceCandidateInit;
-        if (pc && pc.remoteDescription) {
-          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
-        } else {
-          const list = pendingIceRef.current.get(fromMemberKey) ?? [];
-          list.push(cand);
-          pendingIceRef.current.set(fromMemberKey, list);
-        }
+      } catch {
+        // ignore transient screenshare signaling error
       }
     };
 
@@ -394,10 +417,13 @@ export function useScreenShare(params: {
 
   useEffect(() => {
     return () => {
+      if (isSharerRef.current && roomId) {
+        socket.emit('screenshare:stop', { roomId });
+      }
       stopLocalCapture();
       closeAllPeers();
     };
-  }, [stopLocalCapture, closeAllPeers]);
+  }, [stopLocalCapture, closeAllPeers, roomId, socket]);
 
   return {
     activeStream: isSharer ? localStream : remoteStream,

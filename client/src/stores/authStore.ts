@@ -8,6 +8,7 @@ import {
   saveOfflineSessionHint,
 } from '../lib/offlineCache.js';
 import { resetFauveSocket } from '../lib/socket.js';
+import { useUploadStore } from './uploadStore.js';
 
 interface AuthState {
   session: SessionInfo | null;
@@ -95,6 +96,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       await api.logout();
     } finally {
+      useUploadStore.getState().clearAll();
       clearOfflineSessionHint();
       await clearOfflineCache();
       resetFauveSocket();

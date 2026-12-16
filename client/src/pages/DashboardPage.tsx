@@ -31,6 +31,7 @@ import {
   cacheRoomForOffline,
   getCachedAnnotations,
   getCachedRooms,
+  pruneCachedRooms,
   removeRoomFromOfflineCache,
   type CachedAnnotationRecord,
 } from '../lib/offlineCache.js';
@@ -75,6 +76,10 @@ export function DashboardPage({ onOpenRoom }: Props) {
           for (const r of list) {
             void cacheRoomForOffline(ownerKey, r);
           }
+          void pruneCachedRooms(
+            ownerKey,
+            list.map((r) => r.id)
+          );
           if (session?.role === 'host') {
             const p = await api.getProfile();
             setProfile(p.profile);
@@ -146,7 +151,7 @@ export function DashboardPage({ onOpenRoom }: Props) {
       inputLabel: t('roomNameLabel'),
       defaultValue: room.name,
       confirmLabel: t('saveBtn'),
-      maxLength: 80,
+      maxLength: 60,
     });
     if (!nextName || nextName === room.name) return;
     setError(null);

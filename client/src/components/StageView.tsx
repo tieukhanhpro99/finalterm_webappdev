@@ -98,6 +98,8 @@ interface Props {
   onClearLive: () => void;
   focusedAnnotation: SavedAnnotation | null;
   localInspectRequest: { annotation: SavedAnnotation; seq: number } | null;
+  onClearLocalInspectRequest?: () => void;
+  onCloseLocalPreview?: () => void;
   viewProposals: ViewProposal[];
   proposalFeedback: { accept: boolean; resolverName: string; seq: number } | null;
   onClearFocusedAnnotation: () => void;
@@ -189,6 +191,8 @@ export function StageView({
   onClearLive,
   focusedAnnotation,
   localInspectRequest,
+  onClearLocalInspectRequest,
+  onCloseLocalPreview,
   viewProposals,
   proposalFeedback,
   onClearFocusedAnnotation,
@@ -230,6 +234,13 @@ export function StageView({
   const [inlineUrlError, setInlineUrlError] = useState<string | null>(null);
   const [iosTipDismissed, setIosTipDismissed] = useState(false);
   const [mp4Error, setMp4Error] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!actionError) return;
+    const timer = setTimeout(() => setActionError(null), 4500);
+    return () => clearTimeout(timer);
+  }, [actionError]);
 
   // Save annotation modal state
   const [saveOpen, setSaveOpen] = useState(false);
@@ -292,11 +303,13 @@ export function StageView({
     catchUpSeq,
   });
 
-  // Reset local detach when room switches media/source
+  // Reset local detach & MP4 time state when room switches media/source
   useEffect(() => {
     setLocalDetached(false);
     setLocalDraftStrokes([]);
     setSelectedStageAnnId(null);
+    setCurrentTime(0);
+    setDuration(0);
   }, [currentMedia?.id, activeKind]);
 
   // Sync highlighted pin when presenter jumps room to an annotation
@@ -321,13 +334,17 @@ export function StageView({
     }
     const timer = setTimeout(() => setProposalToast(null), 4200);
     return () => clearTimeout(timer);
-  }, [proposalFeedback, t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposalFeedback]);
 
   // Handle local inspect request from RoomDrawer (especially for viewers without canControl)
   useEffect(() => {
     if (!localInspectRequest) return;
     const ann = localInspectRequest.annotation;
-    if (activeKind !== 'mp4' && activeKind !== 'document' && activeKind !== 'image') return;
+    if (activeKind !== 'mp4' && activeKind !== 'document' && activeKind !== 'image') {
+      onClearLocalInspectRequest?.();
+      return;
+    }
     if (ann.mediaId && currentMedia && ann.mediaId !== currentMedia.id) return;
 
     if (activeKind === 'mp4' && ann.timestampSec !== null) {
@@ -345,7 +362,8 @@ export function StageView({
     }
     setShowSavedPins(true);
     setSelectedStageAnnId(ann.id);
-  }, [localInspectRequest, activeKind, currentMedia, totalDocPages]);
+    onClearLocalInspectRequest?.();
+  }, [localInspectRequest, activeKind, currentMedia, totalDocPages, onClearLocalInspectRequest]);
 
   useEffect(() => {
     setInlineUrl(nekoStatus.currentUrl);
@@ -364,7 +382,7 @@ export function StageView({
     if (!v) return;
     v.volume = muted ? 0 : volume;
     v.muted = muted;
-  }, [volume, muted]);
+  }, [volume, muted, mediaUrl, activeKind]);
 
   // Attach WebRTC Screen Share stream & manage low-latency playback + audio
   useEffect(() => {
@@ -373,7 +391,7 @@ export function StageView({
     sv.srcObject = screenStream;
     setScreenAutoplayMuted(false);
     if (!screenStream) return;
-    const effectiveMuted = isScreenSharer || muted || screenAutoplayMuted;
+    const effectiveMuted = isScreenSharer || muted;
     sv.muted = effectiveMuted;
     sv.volume = effectiveMuted ? 0 : volume;
     void sv.play().catch(async (err: unknown) => {
@@ -689,6 +707,8 @@ export function StageView({
     try {
       await onReplyAnnotation(selectedStageAnn.id, stageReplyDraft.trim());
       setStageReplyDraft('');
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Không thể gửi phản hồi.');
     } finally {
       setSendingStageReply(false);
     }
@@ -795,6 +815,8 @@ export function StageView({
         annotationId: selectedStageAnn?.id ?? null,
         note: selectedStageAnn?.message ?? null,
       });
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Không thể gửi lời mời xem.');
     } finally {
       setSendingProposal(false);
     }
@@ -898,8 +920,19 @@ export function StageView({
                   </button>
                 )}
                 {localPreview && (
-                  <span className="rounded-full bg-[var(--amber-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--amber-text)]">
-                    Xem trước cục bộ (chỉ Host)
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--amber-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--amber-text)]">
+                    <span>{t('localPreviewBadge')}</span>
+                    {onCloseLocalPreview && (
+                      <button
+                        type="button"
+                        onClick={onCloseLocalPreview}
+                        aria-label={t('closePreviewBtn')}
+                        title={t('closePreviewBtn')}
+                        className="rounded-full p-0.5 hover:bg-[var(--fill)]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
                   </span>
                 )}
                 {activeKind === 'mp4' && !localPreview && (
@@ -1016,7 +1049,11 @@ export function StageView({
               {isHost && (
                 <button
                   type="button"
-                  onClick={() => void onStopNeko()}
+                  onClick={() =>
+                    void onStopNeko().catch((err: unknown) =>
+                      setActionError(err instanceof Error ? err.message : 'Không thể dừng trình duyệt.')
+                    )
+                  }
                   aria-label={t('stopBrowser')}
                   title="Dừng container trình duyệt (giữ nguyên hồ sơ trên đĩa)"
                   className="apple-btn-tinted min-h-[32px] bg-[var(--red-tint)] px-2.5 py-1 text-[12px] text-[var(--red-text)]"
@@ -1186,7 +1223,7 @@ export function StageView({
                 }}
                 className="hud-btn hud-btn-label hud-btn-prominent absolute bottom-20 left-4 z-30 shadow-xl"
               >
-                <Volume2 className="h-4 w-4" /> Bật âm thanh màn hình chia sẻ
+                <Volume2 className="h-4 w-4" /> {t('unmuteScreenBtn')}
               </button>
             )}
           </div>
@@ -1197,10 +1234,14 @@ export function StageView({
             <video
               ref={videoRef}
               src={mediaUrl}
+              muted={muted}
+              controls={Boolean(localPreview)}
               playsInline
               preload="metadata"
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
+                v.volume = muted ? 0 : volume;
+                v.muted = muted;
                 if (v.videoWidth > 0 && v.videoHeight > 0) {
                   handleMediaDimensions(v.videoWidth, v.videoHeight);
                 }
@@ -1210,11 +1251,7 @@ export function StageView({
               onPlay={() => setLocalVideoPaused(false)}
               onPause={() => setLocalVideoPaused(true)}
               onCanPlay={handleRecoveredFromWaiting}
-              onError={() =>
-                setMp4Error(
-                  'Trình duyệt không phát được video MP4 này. Hãy xuất lại video theo chuẩn MP4 (H.264 + AAC, fast-start).'
-                )
-              }
+              onError={() => setMp4Error(t('mp4DecodeError'))}
               className="h-full w-full object-contain"
             />
 
@@ -1226,7 +1263,7 @@ export function StageView({
                   className="hud-btn hud-btn-label hud-btn-prominent min-h-[44px] px-5 text-sm shadow-xl"
                 >
                   <Play className="h-4 w-4 fill-current" />
-                  Chạm để đồng bộ & phát cùng phòng
+                  {t('tapSyncPlayBtn')}
                 </button>
               </div>
             )}
@@ -1261,7 +1298,13 @@ export function StageView({
             showSavedAnnotations={showSavedPins}
             highlightedAnnotationId={activeHighlightId}
             onSelectSavedAnnotation={(ann) => {
-              setSelectedStageAnnId((prev) => (prev === ann.id ? null : ann.id));
+              setSelectedStageAnnId((prev) => {
+                if (prev === ann.id) {
+                  onClearFocusedAnnotation();
+                  return null;
+                }
+                return ann.id;
+              });
             }}
             remoteLasers={remoteLasers}
             onLaserMove={onLaserMove}
@@ -1272,7 +1315,11 @@ export function StageView({
 
         {/* LOCAL DETACH ("Tách nhịp để ghi chú") + 1-Click Catch-Up + Invite Host Banner (Layer 2 Clear Glass) */}
         {localDetached && (activeKind === 'mp4' || activeKind === 'document') && !localPreview && (
-          <div className="apple-glass-clear pointer-events-auto absolute left-1/2 top-3 z-[28] flex max-w-[95%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-xs">
+          <div
+            className={`apple-glass-clear pointer-events-auto absolute left-1/2 z-[28] flex max-w-[95%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-xs ${
+              inAnyFullscreen && !hudCollapsed ? 'top-16' : 'top-3'
+            }`}
+          >
             <span className="flex items-center gap-1.5 font-medium text-[var(--media-amber)]">
               <Pause className="h-4 w-4" />
               {activeKind === 'mp4'
@@ -1354,7 +1401,11 @@ export function StageView({
                 <div className="mt-2.5 flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => void onResolveProposal(p.id, true)}
+                    onClick={() =>
+                      void onResolveProposal(p.id, true).catch((err: unknown) =>
+                        setActionError(err instanceof Error ? err.message : 'Không thể xử lý lời mời xem.')
+                      )
+                    }
                     className="apple-btn-prominent min-h-[32px] flex-1 bg-[var(--media-green-fill)] px-3 py-1 text-[11px]"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
@@ -1362,7 +1413,11 @@ export function StageView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onResolveProposal(p.id, false)}
+                    onClick={() =>
+                      void onResolveProposal(p.id, false).catch((err: unknown) =>
+                        setActionError(err instanceof Error ? err.message : 'Không thể xử lý lời mời xem.')
+                      )
+                    }
                     className="apple-btn-tinted min-h-[32px] px-3 py-1 text-[11px]"
                   >
                     {t('proposalDeclineBtn')}
@@ -1444,7 +1499,9 @@ export function StageView({
                 onClick={() =>
                   void onUpdateAnnotation(selectedStageAnn.id, {
                     resolved: !selectedStageAnn.resolved,
-                  })
+                  }).catch((err: unknown) =>
+                    setActionError(err instanceof Error ? err.message : 'Không thể cập nhật ghi chú.')
+                  )
                 }
                 className={`mt-2 flex w-full items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-semibold ${
                   selectedStageAnn.resolved
@@ -1463,23 +1520,40 @@ export function StageView({
               <button
                 type="button"
                 disabled={sendingProposal}
-                onClick={() =>
-                  void onProposeView({
-                    sourceType: activeKind,
-                    mediaId: selectedStageAnn.mediaId ?? currentMedia?.id ?? null,
-                    positionSec:
-                      selectedStageAnn.timestampSec ??
-                      (activeKind === 'document' ? effectiveDocPage : null),
-                    annotationId: selectedStageAnn.id,
-                    note: selectedStageAnn.message,
-                  })
-                }
+                onClick={async () => {
+                  if (sendingProposal) return;
+                  setSendingProposal(true);
+                  try {
+                    await onProposeView({
+                      sourceType: activeKind,
+                      mediaId: selectedStageAnn.mediaId ?? currentMedia?.id ?? null,
+                      positionSec:
+                        selectedStageAnn.timestampSec ??
+                        (activeKind === 'document' ? effectiveDocPage : null),
+                      annotationId: selectedStageAnn.id,
+                      note: selectedStageAnn.message,
+                    });
+                  } catch (err: unknown) {
+                    setActionError(err instanceof Error ? err.message : 'Không thể gửi lời mời xem.');
+                  } finally {
+                    setSendingProposal(false);
+                  }
+                }}
                 className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-full bg-[var(--blue-tint)] py-1.5 text-[11px] font-semibold text-[var(--blue-text)] disabled:opacity-50"
               >
                 <Share2 className="h-3.5 w-3.5" />
                 <span>{t('proposeNoteBtn')}</span>
               </button>
             )}
+          </div>
+        )}
+
+        {actionError && (
+          <div
+            role="alert"
+            className="apple-glass-clear pointer-events-none absolute bottom-16 left-1/2 z-[32] -translate-x-1/2 rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--red)] ring-1 ring-[var(--red)]/40"
+          >
+            {actionError}
           </div>
         )}
 
@@ -1595,7 +1669,7 @@ export function StageView({
                           }}
                           className="hud-btn hud-btn-label text-[11px]"
                         >
-                          <Keyboard className="h-4 w-4" /> <span className="cinema-label">Phím</span>
+                          <Keyboard className="h-4 w-4" /> <span className="cinema-label">{t('kbShortBtn')}</span>
                         </button>
                       </>
                     )}
@@ -1661,8 +1735,9 @@ export function StageView({
                   {iosCinemaMode && isIosNonStandalone && !iosTipDismissed && (
                     <div className="apple-glass-clear pointer-events-auto flex items-center gap-2 rounded-full px-3.5 py-1 text-[11px]">
                       <span>
-                        Mẹo iPhone Safari: bấm menu trên thanh URL Safari →{' '}
-                        <strong className="text-[var(--media-label)]">Ẩn thanh công cụ</strong> để xem tràn màn hình.
+                        {t('iosToolbarTipPrefix')}{' '}
+                        <strong className="text-[var(--media-label)]">{t('iosToolbarTipHighlight')}</strong>{' '}
+                        {t('iosToolbarTipSuffix')}
                       </span>
                       <button
                         type="button"

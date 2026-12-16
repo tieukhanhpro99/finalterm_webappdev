@@ -34,7 +34,24 @@ function normalizeCategory(input: unknown): AnnotationCategory {
   return 'feedback';
 }
 
-function sanitizeStrokes(input: unknown): Stroke[] | null {
+function isValidPreviewMagic(buf: Buffer): boolean {
+  if (buf.length < 12) return false;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeStrokes(
+  input: unknown,
+  authorKey: string,
+  authorName: string
+): Stroke[] | null {
   if (!Array.isArray(input) || input.length === 0 || input.length > 200) {
     return null;
   }
@@ -51,22 +68,31 @@ function sanitizeStrokes(input: unknown): Stroke[] | null {
       return null;
     }
     if (typeof raw.color !== 'string' || raw.color.length > 32) return null;
-    if (typeof raw.width !== 'number' || raw.width <= 0 || raw.width > 64) return null;
+    if (typeof raw.width !== 'number' || !Number.isFinite(raw.width) || raw.width <= 0 || raw.width > 64) {
+      return null;
+    }
     if (!Array.isArray(raw.points) || raw.points.length === 0 || raw.points.length > 5000) {
       return null;
     }
-    const pts = raw.points.map((p) => ({
-      x: Math.min(1, Math.max(0, Number(p.x))),
-      y: Math.min(1, Math.max(0, Number(p.y))),
-    }));
+    const pts: Array<{ x: number; y: number }> = [];
+    for (const pt of raw.points) {
+      if (!pt || typeof pt !== 'object') return null;
+      const x = Number((pt as { x?: unknown }).x);
+      const y = Number((pt as { y?: unknown }).y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      pts.push({
+        x: Math.min(1, Math.max(0, x)),
+        y: Math.min(1, Math.max(0, y)),
+      });
+    }
     clean.push({
       id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
       tool: raw.tool,
       color: raw.color,
       width: raw.width,
       points: pts,
-      authorKey: raw.authorKey,
-      authorName: raw.authorName,
+      authorKey,
+      authorName,
     });
   }
   return clean;
@@ -112,11 +138,14 @@ export function registerAnnotationRoutes(
       return reply.code(403).send({ error: 'Bạn chưa được cấp quyền vẽ / lưu ghi chú.' });
     }
 
-    const strokes = sanitizeStrokes(req.body?.strokes);
+    const strokes = sanitizeStrokes(req.body?.strokes, session.memberKey, session.displayName);
     if (!strokes) {
       return reply.code(400).send({ error: 'Cần có ít nhất 1 nét vẽ hợp lệ để lưu ghi chú.' });
     }
 
+    if (req.body?.message !== undefined && typeof req.body.message !== 'string') {
+      return reply.code(400).send({ error: 'Nội dung ghi chú không hợp lệ.' });
+    }
     const message = (req.body?.message ?? '').trim().slice(0, 500);
     if (!message) {
       return reply.code(400).send({ error: 'Vui lòng nhập lời nhắn cho ghi chú.' });
@@ -140,37 +169,44 @@ export function registerAnnotationRoutes(
 
     const annId = crypto.randomUUID();
     let previewKey: string | null = null;
+    let previewPath: string | null = null;
 
     if (typeof req.body?.previewDataUrl === 'string') {
-      const match = /^data:image\/(jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/.exec(
+      const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(
         req.body.previewDataUrl
       );
       if (match) {
         const buf = Buffer.from(match[2], 'base64');
-        if (buf.length > 0 && buf.length <= 250 * 1024) {
-          previewKey = `${annId}.${match[1] === 'png' ? 'png' : 'jpg'}`;
-          fs.writeFileSync(path.join(paths.previewsDir, previewKey), buf);
+        if (buf.length > 0 && buf.length <= 250 * 1024 && isValidPreviewMagic(buf)) {
+          previewKey = `${annId}.${match[1] === 'png' ? 'png' : match[1] === 'webp' ? 'webp' : 'jpg'}`;
+          previewPath = path.join(paths.previewsDir, previewKey);
+          fs.writeFileSync(previewPath, buf);
         }
       }
     }
 
     const now = Date.now();
-    db.prepare(
-      `INSERT INTO annotations (id, room_id, media_id, author_key, author_name, strokes_json, category, message, timestamp_sec, preview_key, resolved, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
-    ).run(
-      annId,
-      roomId,
-      mediaId,
-      session.memberKey,
-      session.displayName,
-      JSON.stringify(strokes),
-      category,
-      message,
-      timestampSec,
-      previewKey,
-      now
-    );
+    try {
+      db.prepare(
+        `INSERT INTO annotations (id, room_id, media_id, author_key, author_name, strokes_json, category, message, timestamp_sec, preview_key, resolved, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+      ).run(
+        annId,
+        roomId,
+        mediaId,
+        session.memberKey,
+        session.displayName,
+        JSON.stringify(strokes),
+        category,
+        message,
+        timestampSec,
+        previewKey,
+        now
+      );
+    } catch (err) {
+      if (previewPath) fs.rmSync(previewPath, { force: true });
+      throw err;
+    }
 
     const annotation: SavedAnnotation = {
       id: annId,
@@ -248,13 +284,16 @@ export function registerAnnotationRoutes(
     const { roomId, annotationId } = req.params;
     if (!assertRoomAccess(db, session, roomId, reply)) return;
 
-    const existing = db
+    const existingReplyAnn = db
       .prepare(`SELECT id FROM annotations WHERE id = ? AND room_id = ?`)
       .get(annotationId, roomId);
-    if (!existing) {
+    if (!existingReplyAnn) {
       return reply.code(404).send({ error: 'Không tìm thấy ghi chú.' });
     }
 
+    if (req.body?.message !== undefined && typeof req.body.message !== 'string') {
+      return reply.code(400).send({ error: 'Nội dung phản hồi không hợp lệ.' });
+    }
     const message = (req.body?.message ?? '').trim().slice(0, 500);
     if (!message) {
       return reply.code(400).send({ error: 'Vui lòng nhập nội dung phản hồi.' });
@@ -304,8 +343,13 @@ export function registerAnnotationRoutes(
 
       reply.header(
         'Content-Type',
-        row.preview_key.endsWith('.png') ? 'image/png' : 'image/jpeg'
+        row.preview_key.endsWith('.png')
+          ? 'image/png'
+          : row.preview_key.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/jpeg'
       );
+      reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Cache-Control', 'private, max-age=86400');
       return reply.send(fs.createReadStream(filePath));
     }

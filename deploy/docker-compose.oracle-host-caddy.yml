@@ -17,12 +17,12 @@ services:
       COOKIE_SECURE: "true"
       PUBLIC_ORIGIN: "https://${FAUVE_DOMAIN:?Set FAUVE_DOMAIN}"
       NEKO_MODE: "docker"
-      NEKO_IMAGE: "ghcr.io/m1k1o/neko/brave:3"
+      NEKO_IMAGE: "ghcr.io/m1k1o/neko/google-chrome:3"
       ORACLE_PUBLIC_IP: "${ORACLE_PUBLIC_IP:?Set ORACLE_PUBLIC_IP}"
       DOCKER_NETWORK: "deploy_fauve_neko"
       HOST_PROFILES_DIR: "/var/lib/fauve/profiles"
-      HOST_CHROMIUM_CONF: "/home/ubuntu/fauve/deploy/neko/brave.conf"
-      HOST_BROWSER_POLICIES: "/home/ubuntu/fauve/deploy/neko/policies.json"
+      HOST_CHROMIUM_CONF: "/home/ubuntu/fauve/deploy/neko/google-chrome.conf"
+      HOST_BROWSER_POLICIES: "/home/ubuntu/fauve/deploy/neko/chrome-policies.json"
       NEKO_PORT_START: "52000"
       NEKO_MAX_CONTAINERS: "4"
       NEKO_ADMIN_PASSWORD: "${NEKO_ADMIN_PASSWORD:?Set NEKO_ADMIN_PASSWORD}"
@@ -31,8 +31,9 @@ services:
       TURN_USERNAME: "${TURN_USERNAME:-}"
       TURN_CREDENTIAL: "${TURN_CREDENTIAL:-}"
     networks:
-      - fauve_internal
-      - fauve_neko
+      fauve_internal:
+      fauve_neko:
+        ipv4_address: 172.28.0.2
 
   coturn:
     image: coturn/coturn:4.6-alpine

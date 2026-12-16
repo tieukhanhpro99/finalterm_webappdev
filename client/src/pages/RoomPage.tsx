@@ -81,6 +81,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
     applyPlaybackState,
     addLiveStroke,
     popLastOwnStroke,
+    removeLiveStroke,
     clearLiveStrokes,
     addAnnotation,
     updateAnnotation,
@@ -167,35 +168,63 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
 
   useEffect(() => {
     let active = true;
+    let joinedRoomId: string | null = null;
+    const cleanupFns: Array<() => void> = [];
+
+    const registerHandler = <K extends keyof Parameters<typeof socket.on>[0] extends never ? never : string>(
+      event: K,
+      handler: (...args: any[]) => void
+    ) => {
+      socket.on(event as any, handler as any);
+      cleanupFns.push(() => socket.off(event as any, handler as any));
+    };
 
     const init = async () => {
       setLoading(true);
       setError(null);
       setNekoStats(null);
       try {
-        const res = await api.getRoomByCode(roomCode);
+        let res = await api.getRoomByCode(roomCode);
         if (!active) return;
         if (res.requiresJoin || !res.snapshot) {
-          onRequireGuestJoin(roomCode);
-          return;
+          if (session?.role === 'host') {
+            await api.guestJoinRoom(roomCode, session.displayName);
+            if (!active) return;
+            res = await api.getRoomByCode(roomCode);
+            if (!active) return;
+          }
+          if (res.requiresJoin || !res.snapshot) {
+            onRequireGuestJoin(roomCode);
+            return;
+          }
         }
 
-        setSnapshot(res.snapshot);
+        const roomSnapshot = res.snapshot;
+        setSnapshot(roomSnapshot);
         if (session?.memberKey) {
-          void cacheRoomForOffline(session.memberKey, res.snapshot.room);
+          void cacheRoomForOffline(session.memberKey, roomSnapshot.room);
           void cacheAnnotationsForOffline(
             session.memberKey,
-            res.snapshot.room.id,
-            res.snapshot.annotations
+            roomSnapshot.room.id,
+            roomSnapshot.annotations
           );
         }
-        void refreshQuota(res.snapshot.room.id);
+        void refreshQuota(roomSnapshot.room.id);
         setLoading(false);
 
+        const syncAnnotationsCache = () => {
+          const st = useRoomStore.getState().snapshot;
+          if (st && session?.memberKey) {
+            void cacheAnnotationsForOffline(session.memberKey, st.room.id, st.annotations);
+          }
+        };
+
         const joinRoom = () => {
+          if (!active) return;
           setConnected(true);
           void resyncClock();
-          socket.emit('room:join', { roomId: res.snapshot!.room.id }, (ack) => {
+          joinedRoomId = roomSnapshot.room.id;
+          socket.emit('room:join', { roomId: roomSnapshot.room.id }, (ack) => {
             if (!active) return;
             if (ack?.ok && ack.data) {
               setSnapshot(ack.data);
@@ -210,38 +239,8 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
           });
         };
 
-        socket.off('connect');
-        socket.off('disconnect');
-        socket.off('stage:updated');
-        socket.off('playback:state');
-        socket.off('laser:move');
-        socket.off('laser:end');
-        socket.off('draw:live-stroke');
-        socket.off('draw:clear-live');
-        socket.off('annotation:created');
-        socket.off('annotation:updated');
-        socket.off('annotation:replied');
-        socket.off('annotation:deleted');
-        socket.off('annotation:focused');
-        socket.off('media:added');
-        socket.off('media:deleted');
-        socket.off('members:updated');
-        socket.off('neko:status');
-        socket.off('chat:message');
-        socket.off('reaction:burst');
-        socket.off('call:participants');
-        socket.off('room:updated');
-        socket.off('room:deleted');
-        socket.off('member:kicked');
-        socket.off('screenshare:status');
-        socket.off('stage:proposals-updated');
-        socket.off('stage:proposal-resolved');
-
-        socket.on('connect', joinRoom);
-        socket.on('disconnect', () => setConnected(false));
-        socket.on('stage:updated', applyStageUpdate);
-        socket.on('playback:state', applyPlaybackState);
-        socket.on('laser:move', (payload) => {
+        const onDisconnect = () => setConnected(false);
+        const onLaserMove = (payload: Parameters<typeof upsertRemoteLaser>[0]) => {
           upsertRemoteLaser(payload);
           if (payload.ts > 0) {
             const estimatedServerNow = Date.now() + clockOffsetRef.current;
@@ -256,50 +255,44 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
               setLaserMetrics({ count: list.length, avgMs, p95Ms });
             }
           }
-        });
-        socket.on('laser:end', ({ memberKey }) => removeRemoteLaser(memberKey));
-        socket.on('draw:live-stroke', addLiveStroke);
-        socket.on('draw:clear-live', clearLiveStrokes);
-        socket.on('annotation:created', (ann) => {
+        };
+        const onLaserEnd = ({ memberKey }: { memberKey: string }) => removeRemoteLaser(memberKey);
+        const onStrokeRemoved = ({ strokeId }: { strokeId: string }) => removeLiveStroke(strokeId);
+        const onAnnCreated = (ann: SavedAnnotation) => {
           addAnnotation(ann);
-          const currentRoomId = useRoomStore.getState().snapshot?.room.id;
-          const allAnns = useRoomStore.getState().snapshot?.annotations ?? [];
-          if (currentRoomId && session?.memberKey) {
-            void cacheAnnotationsForOffline(session.memberKey, currentRoomId, allAnns);
-          }
-        });
-        socket.on('annotation:updated', (ann) => {
+          syncAnnotationsCache();
+        };
+        const onAnnUpdated = (ann: SavedAnnotation) => {
           updateAnnotation(ann);
-        });
-        socket.on('annotation:replied', ({ annotationId, reply }) => {
+          syncAnnotationsCache();
+        };
+        const onAnnReplied = ({ annotationId, reply }: { annotationId: string; reply: any }) => {
           addAnnotationReply(annotationId, reply);
-        });
-        socket.on('annotation:deleted', ({ annotationId }) => removeAnnotation(annotationId));
-        socket.on('annotation:focused', ({ annotation }) => setFocusedAnnotation(annotation));
-        socket.on('media:added', (asset) => {
+          syncAnnotationsCache();
+        };
+        const onAnnDeleted = ({ annotationId }: { annotationId: string }) => {
+          removeAnnotation(annotationId);
+          syncAnnotationsCache();
+        };
+        const onAnnFocused = ({ annotation }: { annotation: SavedAnnotation }) =>
+          setFocusedAnnotation(annotation);
+        const onMediaAdded = (asset: any) => {
           addMediaAsset(asset);
           void refreshQuota(asset.roomId);
-        });
-        socket.on('media:deleted', ({ mediaId }) => removeMediaAsset(mediaId));
-        socket.on('members:updated', setMembers);
-        socket.on('neko:status', setNekoStatus);
-        socket.on('chat:message', addChatMessage);
-        socket.on('reaction:burst', addReaction);
-        socket.on('call:participants', setCallParticipants);
-        socket.on('room:updated', ({ room }) => updateRoomSummary(room));
-        socket.on('room:deleted', ({ roomId: deletedId }) => {
+        };
+        const onMediaDeleted = ({ mediaId }: { mediaId: string }) => removeMediaAsset(mediaId);
+        const onRoomUpdated = ({ room }: { room: any }) => updateRoomSummary(room);
+        const onRoomDeleted = ({ roomId: deletedId }: { roomId: string }) => {
           if (useRoomStore.getState().snapshot?.room.id === deletedId) {
             onBack();
           }
-        });
-        socket.on('member:kicked', ({ memberKey }) => {
+        };
+        const onMemberKicked = ({ memberKey }: { memberKey: string }) => {
           if (memberKey === session?.memberKey) {
             onBack();
           }
-        });
-        socket.on('screenshare:status', setScreenShare);
-        socket.on('stage:proposals-updated', setViewProposals);
-        socket.on('stage:proposal-resolved', (payload) => {
+        };
+        const onProposalResolved = (payload: any) => {
           if (payload.requesterKey === session?.memberKey) {
             setProposalFeedback((prev) => ({
               accept: payload.accept,
@@ -307,7 +300,35 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
               seq: (prev?.seq ?? 0) + 1,
             }));
           }
-        });
+        };
+
+        registerHandler('connect', joinRoom);
+        registerHandler('disconnect', onDisconnect);
+        registerHandler('stage:updated', applyStageUpdate);
+        registerHandler('playback:state', applyPlaybackState);
+        registerHandler('laser:move', onLaserMove);
+        registerHandler('laser:end', onLaserEnd);
+        registerHandler('draw:live-stroke', addLiveStroke);
+        registerHandler('draw:stroke-removed', onStrokeRemoved);
+        registerHandler('draw:clear-live', clearLiveStrokes);
+        registerHandler('annotation:created', onAnnCreated);
+        registerHandler('annotation:updated', onAnnUpdated);
+        registerHandler('annotation:replied', onAnnReplied);
+        registerHandler('annotation:deleted', onAnnDeleted);
+        registerHandler('annotation:focused', onAnnFocused);
+        registerHandler('media:added', onMediaAdded);
+        registerHandler('media:deleted', onMediaDeleted);
+        registerHandler('members:updated', setMembers);
+        registerHandler('neko:status', setNekoStatus);
+        registerHandler('chat:message', addChatMessage);
+        registerHandler('reaction:burst', addReaction);
+        registerHandler('call:participants', setCallParticipants);
+        registerHandler('room:updated', onRoomUpdated);
+        registerHandler('room:deleted', onRoomDeleted);
+        registerHandler('member:kicked', onMemberKicked);
+        registerHandler('screenshare:status', setScreenShare);
+        registerHandler('stage:proposals-updated', setViewProposals);
+        registerHandler('stage:proposal-resolved', onProposalResolved);
 
         if (!socket.connected) {
           socket.connect();
@@ -325,6 +346,12 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
 
     return () => {
       active = false;
+      for (const off of cleanupFns) {
+        off();
+      }
+      if (joinedRoomId && socket.connected) {
+        socket.emit('room:leave', { roomId: joinedRoomId });
+      }
       setSnapshot(null);
     };
   }, [roomCode]);
@@ -482,6 +509,7 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
 
   const handleUndoStroke = () => {
     popLastOwnStroke(session.memberKey);
+    socket.emit('draw:undo-live', { roomId });
   };
 
   const handleClearLive = () => {
@@ -521,11 +549,15 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
   ) => {
     const { annotation } = await api.updateAnnotation(roomId, annotationId, patch);
     updateAnnotation(annotation);
+    const nextAnns = useRoomStore.getState().snapshot?.annotations ?? [];
+    void cacheAnnotationsForOffline(session.memberKey, roomId, nextAnns);
   };
 
   const handleReplyAnnotation = async (annotationId: string, message: string) => {
     const { reply } = await api.replyAnnotation(roomId, annotationId, message);
     addAnnotationReply(annotationId, reply);
+    const nextAnns = useRoomStore.getState().snapshot?.annotations ?? [];
+    void cacheAnnotationsForOffline(session.memberKey, roomId, nextAnns);
   };
 
   const handleLocalInspectAnnotation = (annotation: SavedAnnotation) => {
@@ -566,6 +598,8 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
   const handleDeleteAnnotation = async (annotationId: string) => {
     await api.deleteAnnotation(roomId, annotationId);
     removeAnnotation(annotationId);
+    const nextAnns = useRoomStore.getState().snapshot?.annotations ?? [];
+    void cacheAnnotationsForOffline(session.memberKey, roomId, nextAnns);
   };
 
   const handleDeleteMedia = async (mediaId: string) => {
@@ -840,6 +874,8 @@ export function RoomPage({ roomCode, onBack, onRequireGuestJoin }: Props) {
             onClearLive={handleClearLive}
             focusedAnnotation={focusedAnnotation}
             localInspectRequest={localInspectRequest}
+            onClearLocalInspectRequest={() => setLocalInspectRequest(null)}
+            onCloseLocalPreview={() => setLocalHostPreviewAsset(null)}
             viewProposals={snapshot.viewProposals ?? []}
             proposalFeedback={proposalFeedback}
             onClearFocusedAnnotation={() => setFocusedAnnotation(null)}

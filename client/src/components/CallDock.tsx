@@ -33,7 +33,7 @@ function PeerMediaElement({
     if (!el || !peer.stream) return;
     el.srcObject = peer.stream;
     void el.play().catch(() => {});
-  }, [peer.stream]);
+  }, [peer.stream, showVideo]);
 
   useEffect(() => {
     const el = mediaRef.current;
@@ -47,7 +47,6 @@ function PeerMediaElement({
       <div className={showVideo ? 'relative aspect-video w-36 overflow-hidden rounded-[10px] bg-black' : 'hidden'}>
         <video ref={mediaRef} autoPlay playsInline className="h-full w-full object-cover" />
       </div>
-      {!showVideo && <video ref={mediaRef} autoPlay playsInline className="hidden" />}
 
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="max-w-[90px] truncate font-semibold text-[var(--label)]">
@@ -124,11 +123,20 @@ export function CallDock({
     if (!el || !localStream) return;
     el.srcObject = localStream;
     void el.play().catch(() => {});
-  }, [localStream, videoEnabled]);
+  }, [localStream, videoEnabled, collapsed]);
 
   if (!joined) {
     return (
       <div className="flex items-center gap-1.5">
+        {callError && (
+          <span
+            role="alert"
+            title={callError}
+            className="hidden max-w-[180px] truncate text-[11px] font-medium text-[var(--red-text)] md:inline"
+          >
+            {callError}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => void onJoin(false)}
@@ -232,37 +240,41 @@ export function CallDock({
         <p className="mt-1.5 text-[12px] font-medium text-[var(--red-text)]">{callError}</p>
       )}
 
-      {!collapsed && (remotePeers.length > 0 || videoEnabled) && (
-        <div className="mt-2.5 flex flex-wrap gap-2">
-          {videoEnabled && localStream && (
-            <div className="relative aspect-video w-36 overflow-hidden rounded-[14px] border border-[var(--accent)] bg-black">
-              <video
-                ref={localVideoRef}
-                autoPlay
-                muted
-                playsInline
-                className="h-full w-full -scale-x-100 object-cover"
-              />
-              <span className="apple-glass-clear absolute bottom-1.5 left-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-semibold">
-                Bạn
-              </span>
-            </div>
-          )}
+      <div
+        className={
+          !collapsed && (remotePeers.length > 0 || videoEnabled)
+            ? 'mt-2.5 flex flex-wrap gap-2'
+            : 'hidden'
+        }
+      >
+        {videoEnabled && localStream && (
+          <div className="relative aspect-video w-36 overflow-hidden rounded-[14px] border border-[var(--accent)] bg-black">
+            <video
+              ref={localVideoRef}
+              autoPlay
+              muted
+              playsInline
+              className="h-full w-full -scale-x-100 object-cover"
+            />
+            <span className="apple-glass-clear absolute bottom-1.5 left-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-semibold">
+              {t('youBadge')}
+            </span>
+          </div>
+        )}
 
-          {remotePeers.map((peer) => {
-            const pState = participants.find((p) => p.memberKey === peer.memberKey);
-            return (
-              <PeerMediaElement
-                key={peer.memberKey}
-                peer={peer}
-                showVideo={Boolean(pState?.videoEnabled && peer.stream)}
-                onSetVolume={(v) => onSetPeerVolume(peer.memberKey, v)}
-                onToggleMute={() => onTogglePeerMute(peer.memberKey)}
-              />
-            );
-          })}
-        </div>
-      )}
+        {remotePeers.map((peer) => {
+          const pState = participants.find((p) => p.memberKey === peer.memberKey);
+          return (
+            <PeerMediaElement
+              key={peer.memberKey}
+              peer={peer}
+              showVideo={Boolean(pState?.videoEnabled && peer.stream)}
+              onSetVolume={(v) => onSetPeerVolume(peer.memberKey, v)}
+              onToggleMute={() => onTogglePeerMute(peer.memberKey)}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }

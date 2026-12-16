@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallParticipant } from '@fauve/shared';
+import { tStatic } from '../i18n/translations.js';
 import { api } from '../lib/api.js';
 import type { FauveSocket } from '../lib/socket.js';
 
@@ -34,8 +35,17 @@ export function useRoomCall(params: {
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const joinedRef = useRef(false);
+  const joiningRef = useRef(false);
+  const mountedRef = useRef(true);
   const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
   const iceLoadedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const ensureIceServers = useCallback(async () => {
     if (iceLoadedRef.current) return iceServersRef.current;
@@ -101,7 +111,8 @@ export function useRoomCall(params: {
       };
 
       pc.ontrack = (ev) => {
-        const remoteStream = ev.streams[0] ?? new MediaStream([ev.track]);
+        const sourceTracks = ev.streams[0]?.getTracks() ?? [ev.track];
+        const remoteStream = new MediaStream(sourceTracks);
         setPeerStreams((prev) => ({
           ...prev,
           [peerKey]: remoteStream,
@@ -245,6 +256,8 @@ export function useRoomCall(params: {
   }, [leaveCall]);
 
   const joinCall = async (withVideo = false) => {
+    if (joiningRef.current || joinedRef.current) return;
+    joiningRef.current = true;
     setCallError(null);
     try {
       await ensureIceServers();
@@ -263,6 +276,14 @@ export function useRoomCall(params: {
           : false,
       });
 
+      if (!mountedRef.current) {
+        for (const t of stream.getTracks()) t.stop();
+        return;
+      }
+
+      if (localStreamRef.current) {
+        for (const t of localStreamRef.current.getTracks()) t.stop();
+      }
       localStreamRef.current = stream;
       setLocalStream(stream);
       joinedRef.current = true;
@@ -276,11 +297,15 @@ export function useRoomCall(params: {
         videoEnabled: withVideo,
       });
     } catch (err: unknown) {
-      setCallError(
-        err instanceof Error
-          ? `Không mở được Micro/Camera: ${err.message}`
-          : 'Không có quyền truy cập Micro/Camera.'
-      );
+      if (mountedRef.current) {
+        setCallError(
+          err instanceof Error
+            ? `${tStatic('micCameraPrefix')}: ${err.message}`
+            : tStatic('micCameraFallback')
+        );
+      }
+    } finally {
+      joiningRef.current = false;
     }
   };
 
@@ -304,6 +329,13 @@ export function useRoomCall(params: {
         track.stop();
         stream.removeTrack(track);
       }
+      for (const pc of pcsRef.current.values()) {
+        for (const sender of pc.getSenders()) {
+          if (sender.track?.kind === 'video') {
+            await sender.replaceTrack(null).catch(() => {});
+          }
+        }
+      }
       setVideoEnabled(false);
       setLocalStream(new MediaStream(stream.getTracks()));
       socket.emit('call:media-state', { roomId, audioEnabled, videoEnabled: false });
@@ -320,17 +352,28 @@ export function useRoomCall(params: {
       });
       const vTrack = cam.getVideoTracks()[0];
       if (!vTrack) return;
+      if (!mountedRef.current || !joinedRef.current) {
+        vTrack.stop();
+        return;
+      }
       stream.addTrack(vTrack);
       setLocalStream(new MediaStream(stream.getTracks()));
       setVideoEnabled(true);
 
       for (const [peerKey, pc] of pcsRef.current.entries()) {
-        pc.addTrack(vTrack, stream);
-        await renegotiateWithPeer(peerKey);
+        const videoSender = pc
+          .getSenders()
+          .find((s) => s.track?.kind === 'video' || (!s.track && pc.getTransceivers().some((tr) => tr.sender === s && tr.receiver.track?.kind === 'video')));
+        if (videoSender) {
+          await videoSender.replaceTrack(vTrack);
+        } else {
+          pc.addTrack(vTrack, stream);
+          await renegotiateWithPeer(peerKey);
+        }
       }
       socket.emit('call:media-state', { roomId, audioEnabled, videoEnabled: true });
     } catch {
-      setCallError('Không thể bật camera.');
+      setCallError(tStatic('cameraEnableFailed'));
     }
   };
 

@@ -51,6 +51,10 @@ export function domKeyToX11Keysym(e: { key: string; code?: string }): number | n
   if (!e.key) return null;
   if (e.key === ' ') return 0x0020;
 
+  if (e.code && NAMED_KEYSYMS[e.code] !== undefined) {
+    return NAMED_KEYSYMS[e.code];
+  }
+
   if (NAMED_KEYSYMS[e.key] !== undefined) {
     return NAMED_KEYSYMS[e.key];
   }

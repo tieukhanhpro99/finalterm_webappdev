@@ -3,10 +3,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance } from 'fastify';
-import type { BrowserProfileInfo } from '@fauve/shared';
+import type { Server as SocketIOServer } from 'socket.io';
+import type {
+  BrowserProfileInfo,
+  ClientToServerEvents,
+  ServerToClientEvents,
+} from '@fauve/shared';
 import type { ServerConfig } from '../../config.js';
 import type { FauveStoragePaths } from '../../db.js';
-import { hashPassword, verifyPassword } from './password.js';
+import type { RoomRuntimeCoordinator } from '../rooms/roomState.js';
+import {
+  disconnectSessionSockets,
+  disconnectUserSockets,
+  updateUserDisplayNameOnSockets,
+} from '../../sockets/index.js';
+import { hashPasswordAsync, verifyPasswordAsync } from './password.js';
 import {
   clearSessionCookie,
   createSession,
@@ -21,7 +32,13 @@ function getDirSizeBytes(dirPath: string): number {
   const stack = [dirPath];
   while (stack.length > 0) {
     const cur = stack.pop()!;
-    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
       const full = path.join(cur, entry.name);
       if (entry.isDirectory()) {
         stack.push(full);
@@ -37,19 +54,65 @@ function getDirSizeBytes(dirPath: string): number {
   return total;
 }
 
+const AUTH_WINDOW_MS = 5 * 60 * 1000;
+const AUTH_MAX_ATTEMPTS = 30;
+
+function createAuthRateLimiter() {
+  const buckets = new Map<string, number[]>();
+  return (key: string): boolean => {
+    if (process.env.NODE_ENV === 'test') return true;
+    const now = Date.now();
+    const cutoff = now - AUTH_WINDOW_MS;
+    const list = (buckets.get(key) ?? []).filter((ts) => ts > cutoff);
+    if (list.length >= AUTH_MAX_ATTEMPTS) {
+      buckets.set(key, list);
+      return false;
+    }
+    list.push(now);
+    buckets.set(key, list);
+    if (buckets.size > 5000) {
+      for (const [k, v] of buckets.entries()) {
+        if (v.every((ts) => ts <= cutoff)) buckets.delete(k);
+      }
+    }
+    return true;
+  };
+}
+
 export function registerAuthRoutes(
   fastify: FastifyInstance,
   db: DatabaseSync,
   config: ServerConfig,
-  paths: FauveStoragePaths
+  paths: FauveStoragePaths,
+  coordinator?: RoomRuntimeCoordinator,
+  getIO?: () => SocketIOServer<ClientToServerEvents, ServerToClientEvents> | null
 ): void {
+  const checkAuthRate = createAuthRateLimiter();
+
   fastify.post<{
-    Body: { username?: string; password?: string; displayName?: string; email?: string };
+    Body: { username?: unknown; password?: unknown; displayName?: unknown; email?: unknown };
   }>('/api/auth/register', async (req, reply) => {
-    const username = (req.body?.username ?? '').trim().toLowerCase();
-    const password = req.body?.password ?? '';
-    const displayName = (req.body?.displayName ?? '').trim() || username;
-    const rawEmail = (req.body?.email ?? '').trim().toLowerCase();
+    if (!checkAuthRate(`reg:${req.ip}`)) {
+      return reply.code(429).send({ error: 'Thao tác quá nhanh, vui lòng thử lại sau ít phút.' });
+    }
+    const rawUsername = req.body?.username;
+    const rawPassword = req.body?.password;
+    const rawDisplay = req.body?.displayName;
+    const rawEmailInput = req.body?.email;
+
+    if (
+      (rawUsername !== undefined && typeof rawUsername !== 'string') ||
+      (rawPassword !== undefined && typeof rawPassword !== 'string') ||
+      (rawDisplay !== undefined && typeof rawDisplay !== 'string') ||
+      (rawEmailInput !== undefined && rawEmailInput !== null && typeof rawEmailInput !== 'string')
+    ) {
+      return reply.code(400).send({ error: 'Dữ liệu đăng ký không hợp lệ.' });
+    }
+
+    const username = (rawUsername ?? '').trim().toLowerCase();
+    const password = rawPassword ?? '';
+    const displayName = ((rawDisplay ?? '').trim() || username).slice(0, 40);
+    const rawEmail = (rawEmailInput ?? '').trim().toLowerCase();
     const email = rawEmail.length > 0 ? rawEmail : null;
 
     if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
@@ -81,7 +144,7 @@ export function registerAuthRoutes(
     const profileId = crypto.randomUUID();
     const diskKey = `profile_${username}_${userId.slice(0, 8)}`;
     const now = Date.now();
-    const passwordHash = hashPassword(password);
+    const passwordHash = await hashPasswordAsync(password);
 
     db.prepare(
       `INSERT INTO users (id, username, display_name, email, password_hash, created_at)
@@ -108,10 +171,21 @@ export function registerAuthRoutes(
   });
 
   fastify.post<{
-    Body: { username?: string; password?: string };
+    Body: { username?: unknown; password?: unknown };
   }>('/api/auth/login', async (req, reply) => {
-    const loginKey = (req.body?.username ?? '').trim().toLowerCase();
-    const password = req.body?.password ?? '';
+    if (!checkAuthRate(`login:${req.ip}`)) {
+      return reply.code(429).send({ error: 'Thử đăng nhập quá nhiều lần, vui lòng đợi ít phút.' });
+    }
+    const rawLogin = req.body?.username;
+    const rawPassword = req.body?.password;
+    if (
+      (rawLogin !== undefined && typeof rawLogin !== 'string') ||
+      (rawPassword !== undefined && typeof rawPassword !== 'string')
+    ) {
+      return reply.code(400).send({ error: 'Dữ liệu đăng nhập không hợp lệ.' });
+    }
+    const loginKey = (rawLogin ?? '').trim().toLowerCase();
+    const password = rawPassword ?? '';
 
     const user = db
       .prepare(
@@ -128,7 +202,7 @@ export function registerAuthRoutes(
         }
       | undefined;
 
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    if (!user || !(await verifyPasswordAsync(password, user.password_hash))) {
       return reply.code(401).send({ error: 'Sai tên đăng nhập/email hoặc mật khẩu.' });
     }
 
@@ -150,6 +224,9 @@ export function registerAuthRoutes(
     const session = getSessionFromRequest(db, req);
     if (session) {
       revokeSession(db, session.sessionId);
+      const io = getIO?.();
+      if (io) disconnectSessionSockets(io, session.sessionId);
+      coordinator?.closeNekoSocketsBySession(session.sessionId);
     }
     clearSessionCookie(reply, config);
     return reply.send({ ok: true });
@@ -180,6 +257,9 @@ export function registerAuthRoutes(
 
     let nextDisplayName = current.display_name;
     if (req.body?.displayName !== undefined) {
+      if (typeof req.body.displayName !== 'string') {
+        return reply.code(400).send({ error: 'Tên hiển thị không hợp lệ.' });
+      }
       const trimmed = req.body.displayName.trim();
       if (trimmed.length < 1 || trimmed.length > 40) {
         return reply.code(400).send({ error: 'Tên hiển thị cần dài 1–40 ký tự.' });
@@ -189,6 +269,9 @@ export function registerAuthRoutes(
 
     let nextEmail = current.email;
     if (req.body?.email !== undefined) {
+      if (req.body.email !== null && typeof req.body.email !== 'string') {
+        return reply.code(400).send({ error: 'Địa chỉ email không hợp lệ.' });
+      }
       const rawEmail = (req.body.email ?? '').trim().toLowerCase();
       if (rawEmail.length === 0) {
         nextEmail = null;
@@ -220,6 +303,11 @@ export function registerAuthRoutes(
       session.userId
     );
 
+    const io = getIO?.();
+    if (io && coordinator) {
+      updateUserDisplayNameOnSockets(io, db, coordinator, session.userId, nextDisplayName);
+    }
+
     return reply.send({
       session: {
         ...session,
@@ -230,13 +318,21 @@ export function registerAuthRoutes(
   });
 
   fastify.post<{
-    Body: { currentPassword?: string; newPassword?: string };
+    Body: { currentPassword?: unknown; newPassword?: unknown };
   }>('/api/auth/change-password', async (req, reply) => {
     const session = requireHostUser(db, req, reply);
     if (!session || !session.userId) return;
 
-    const currentPassword = req.body?.currentPassword ?? '';
-    const newPassword = req.body?.newPassword ?? '';
+    const rawCur = req.body?.currentPassword;
+    const rawNew = req.body?.newPassword;
+    if (
+      (rawCur !== undefined && typeof rawCur !== 'string') ||
+      (rawNew !== undefined && typeof rawNew !== 'string')
+    ) {
+      return reply.code(400).send({ error: 'Dữ liệu mật khẩu không hợp lệ.' });
+    }
+    const currentPassword = rawCur ?? '';
+    const newPassword = rawNew ?? '';
 
     if (newPassword.length < 6) {
       return reply.code(400).send({ error: 'Mật khẩu mới tối thiểu 6 ký tự.' });
@@ -245,11 +341,11 @@ export function registerAuthRoutes(
     const user = db
       .prepare(`SELECT password_hash FROM users WHERE id = ?`)
       .get(session.userId) as { password_hash: string } | undefined;
-    if (!user || !verifyPassword(currentPassword, user.password_hash)) {
+    if (!user || !(await verifyPasswordAsync(currentPassword, user.password_hash))) {
       return reply.code(401).send({ error: 'Mật khẩu hiện tại không đúng.' });
     }
 
-    const nextHash = hashPassword(newPassword);
+    const nextHash = await hashPasswordAsync(newPassword);
     db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(nextHash, session.userId);
 
     const revoked = db
@@ -257,6 +353,10 @@ export function registerAuthRoutes(
         `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL`
       )
       .run(Date.now(), session.userId, session.sessionId);
+
+    const io = getIO?.();
+    if (io) disconnectUserSockets(io, session.userId, session.sessionId);
+    coordinator?.closeNekoSocketsByUser(session.userId, session.sessionId);
 
     return reply.send({ ok: true, revokedOtherSessions: Number(revoked.changes ?? 0) });
   });
@@ -270,6 +370,10 @@ export function registerAuthRoutes(
         `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL`
       )
       .run(Date.now(), session.userId, session.sessionId);
+
+    const io = getIO?.();
+    if (io) disconnectUserSockets(io, session.userId, session.sessionId);
+    coordinator?.closeNekoSocketsByUser(session.userId, session.sessionId);
 
     return reply.send({ ok: true, revokedOtherSessions: Number(revoked.changes ?? 0) });
   });
@@ -342,8 +446,11 @@ export function registerAuthRoutes(
   // Guest join via invite link / room code (room-scoped session cookie)
   fastify.post<{
     Params: { code: string };
-    Body: { displayName?: string };
+    Body: { displayName?: unknown };
   }>('/api/rooms/:code/guest-join', async (req, reply) => {
+    if (req.body?.displayName !== undefined && typeof req.body.displayName !== 'string') {
+      return reply.code(400).send({ error: 'Tên hiển thị không hợp lệ.' });
+    }
     const code = req.params.code.trim().toUpperCase();
     const displayName = (req.body?.displayName ?? '').trim();
 

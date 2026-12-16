@@ -21,6 +21,7 @@ import {
 import { convertDocumentToPageImages } from './documentConverter.js';
 import { inspectFileMagicBytes } from './magicBytes.js';
 import { QuotaManager } from './quota.js';
+import type { RoomRuntimeCoordinator } from '../rooms/roomState.js';
 
 const DOCUMENT_MIMES = new Set([
   'application/pdf',
@@ -58,7 +59,8 @@ export function registerMediaRoutes(
   paths: FauveStoragePaths,
   config: ServerConfig,
   quotaManager: QuotaManager,
-  getIO: () => SocketIOServer<ClientToServerEvents, ServerToClientEvents> | null
+  getIO: () => SocketIOServer<ClientToServerEvents, ServerToClientEvents> | null,
+  coordinator?: RoomRuntimeCoordinator
 ): void {
   fastify.get<{ Params: { roomId: string } }>(
     '/api/rooms/:roomId/quota',
@@ -136,10 +138,21 @@ export function registerMediaRoutes(
       const hintedKind = inferKindFromHint(part.filename, part.mimetype);
       const maxAllowed = getLimitForKind(config, hintedKind);
 
-      const declaredHeaderSize = Number(req.headers['x-file-size'] ?? contentLength ?? 0);
+      const rawXFileSize = Number(req.headers['x-file-size']);
+      const hasValidXFileSize = Number.isFinite(rawXFileSize) && rawXFileSize > 0;
+      const declaredSize = hasValidXFileSize
+        ? rawXFileSize
+        : Math.max(0, contentLength - 1024);
+
       if (
-        (hintedKind === 'image' && declaredHeaderSize > config.maxImageBytes) ||
-        (hintedKind === 'document' && declaredHeaderSize > config.maxDocumentBytes)
+        (hintedKind === 'image' &&
+          (hasValidXFileSize
+            ? declaredSize > config.maxImageBytes
+            : contentLength > config.maxImageBytes + 128 * 1024)) ||
+        (hintedKind === 'document' &&
+          (hasValidXFileSize
+            ? declaredSize > config.maxDocumentBytes
+            : contentLength > config.maxDocumentBytes + 128 * 1024))
       ) {
         part.file.resume();
         return reply.code(413).send({
@@ -150,7 +163,7 @@ export function registerMediaRoutes(
         });
       }
 
-      const reserveAmount = declaredHeaderSize > 0 ? declaredHeaderSize : maxAllowed;
+      const reserveAmount = declaredSize > 0 ? declaredSize : maxAllowed;
       const reserved = quotaManager.tryReserve(
         db,
         session.userId,
@@ -167,6 +180,7 @@ export function registerMediaRoutes(
 
       const mediaId = crypto.randomUUID();
       const tmpPath = path.join(paths.tmpUploadsDir, `${mediaId}.tmp`);
+      let readyPath: string | null = null;
       let docPagesDir: string | null = null;
       let totalBytes = 0;
       let limitExceeded = false;
@@ -243,17 +257,22 @@ export function registerMediaRoutes(
           });
         }
 
-        // Verify actual post-stream size against user quota too
+        // Verify actual post-stream size against user quota (including TUS & other in-flight uploads)
         const usedNow = quotaManager.getUsedBytes(db, session.userId);
-        if (usedNow + totalBytes > config.userQuotaBytes) {
+        const otherInFlight = Math.max(
+          0,
+          quotaManager.getInFlightBytes(db, session.userId) - reserveAmount
+        );
+        if (usedNow + otherInFlight + totalBytes > config.userQuotaBytes) {
           fs.rmSync(tmpPath, { force: true });
           const quotaGb = (config.userQuotaBytes / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, '');
           return reply.code(413).send({ error: `Dung lượng tài khoản vượt quá ${quotaGb} GB.` });
         }
 
         let pageCount: number | null = null;
+        let docPagesBytes = 0;
         const storageKey = `${mediaId}.${detected.ext}`;
-        const readyPath = path.join(paths.readyUploadsDir, storageKey);
+        readyPath = path.join(paths.readyUploadsDir, storageKey);
         fs.renameSync(tmpPath, readyPath);
 
         if (detected.kind === 'document') {
@@ -266,14 +285,23 @@ export function registerMediaRoutes(
               maxPages: config.maxDocumentPages,
             });
             pageCount = converted.pageCount;
+            try {
+              for (const f of fs.readdirSync(docPagesDir)) {
+                docPagesBytes += fs.statSync(path.join(docPagesDir, f)).size;
+              }
+            } catch {
+              // ignore stat error
+            }
           } catch (convErr: unknown) {
             fs.rmSync(readyPath, { force: true });
+            readyPath = null;
             fs.rmSync(docPagesDir, { recursive: true, force: true });
             const msg = convErr instanceof Error ? convErr.message : 'Lỗi chuyển đổi tài liệu.';
             return reply.code(422).send({ error: msg });
           }
         }
 
+        const storedSizeBytes = totalBytes + docPagesBytes;
         const now = Date.now();
         const safeName = (part.filename || `media.${detected.ext}`).slice(0, 140);
 
@@ -288,7 +316,7 @@ export function registerMediaRoutes(
           detected.kind,
           detected.mimeType,
           storageKey,
-          totalBytes,
+          storedSizeBytes,
           pageCount,
           now
         );
@@ -300,7 +328,7 @@ export function registerMediaRoutes(
           originalName: safeName,
           kind: detected.kind,
           mimeType: detected.mimeType,
-          sizeBytes: totalBytes,
+          sizeBytes: storedSizeBytes,
           status: 'ready',
           width: null,
           height: null,
@@ -313,6 +341,9 @@ export function registerMediaRoutes(
         return reply.code(201).send({ asset });
       } catch (err: unknown) {
         fs.rmSync(tmpPath, { force: true });
+        if (readyPath) {
+          fs.rmSync(readyPath, { force: true });
+        }
         if (docPagesDir) {
           fs.rmSync(docPagesDir, { recursive: true, force: true });
         }
@@ -339,13 +370,14 @@ export function registerMediaRoutes(
 
       const asset = db
         .prepare(
-          `SELECT id, room_id, mime_type, storage_key, size_bytes, status
+          `SELECT id, room_id, kind, mime_type, storage_key, size_bytes, status
            FROM media_assets WHERE id = ?`
         )
         .get(req.params.mediaId) as
         | {
             id: string;
             room_id: string;
+            kind: string;
             mime_type: string;
             storage_key: string;
             size_bytes: number;
@@ -370,11 +402,16 @@ export function registerMediaRoutes(
 
       reply.header('Accept-Ranges', 'bytes');
       reply.header('Cache-Control', 'private, no-store');
+      reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Content-Type', asset.mime_type);
+      if (asset.kind === 'document') {
+        reply.header('Content-Disposition', 'attachment');
+        reply.header('Content-Security-Policy', 'sandbox');
+      }
 
       if (rangeHeader) {
         const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
-        if (!match) {
+        if (!match || (!match[1] && !match[2])) {
           reply.header('Content-Range', `bytes */${total}`);
           return reply.code(416).send();
         }
@@ -477,11 +514,22 @@ export function registerMediaRoutes(
         return reply.code(403).send({ error: 'Không có quyền xóa tệp này.' });
       }
 
+      const roomBefore = db
+        .prepare(`SELECT current_media_id FROM rooms WHERE id = ?`)
+        .get(roomId) as { current_media_id: string | null } | undefined;
+      const wasActiveMedia = roomBefore?.current_media_id === mediaId;
+
       db.prepare(`DELETE FROM media_assets WHERE id = ?`).run(mediaId);
-      db.prepare(
-        `UPDATE rooms SET current_source_type = 'none', current_media_id = NULL, state_version = state_version + 1
-         WHERE id = ? AND current_media_id = ?`
-      ).run(roomId, mediaId);
+      const now = Date.now();
+      if (wasActiveMedia) {
+        db.prepare(
+          `UPDATE rooms
+           SET current_source_type = 'none', current_media_id = NULL, state_version = state_version + 1,
+               playback_paused = 1, playback_ref_pos = 0, playback_applied_at = ?
+           WHERE id = ? AND current_media_id = ?`
+        ).run(now, roomId, mediaId);
+        coordinator?.clearLiveStrokes(roomId);
+      }
 
       const filePath = path.join(paths.readyUploadsDir, asset.storage_key);
       fs.rmSync(filePath, { force: true });
@@ -489,7 +537,25 @@ export function registerMediaRoutes(
         fs.rmSync(path.join(paths.docsDir, `doc_${mediaId}`), { recursive: true, force: true });
       }
 
-      getIO()?.to(roomId).emit('media:deleted', { mediaId });
+      const io = getIO();
+      io?.to(roomId).emit('media:deleted', { mediaId });
+      if (wasActiveMedia) {
+        const updatedRoom = db
+          .prepare(`SELECT state_version FROM rooms WHERE id = ?`)
+          .get(roomId) as { state_version: number } | undefined;
+        io?.to(roomId).emit('stage:updated', {
+          sourceType: 'none',
+          mediaId: null,
+          playback: {
+            stateVersion: updatedRoom?.state_version ?? 1,
+            paused: true,
+            refPositionSec: 0,
+            appliedAtServerMs: now,
+            playbackRate: 1,
+          },
+        });
+        io?.to(roomId).emit('draw:clear-live');
+      }
       return reply.send({ ok: true });
     }
   );
